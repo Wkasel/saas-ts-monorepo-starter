@@ -37,7 +37,7 @@
     "@app/api-client": "workspace:*",
     "@app/utils": "workspace:*",
     "@tanstack/react-query": "^5.62.15",
-    "react": "^19.1.0"
+    "react": "^19.1.1"
   },
   "peerDependencies": {
     "@tanstack/react-query": ">=5.0.0",
