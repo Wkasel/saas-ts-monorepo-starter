@@ -1,0 +1,82 @@
+version: "3.8"
+
+services:
+  # Base service for building the dev image, can be extended by others
+  base_dev_service:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.dev
+    image: saas-boilerplate-dev # Name the built image for reuse
+    # This service itself won't run, but others will extend it
+
+  platform:
+    extends:
+      service: base_dev_service
+    command: pnpm run dev --filter=@app/platform # Runs the dev script for @app/platform
+    ports:
+      - "4000:4000" # Host:Container
+    volumes:
+      - .:/app # Mount current directory (project root) to /app in container
+      - /app/node_modules # Keep container's node_modules separate from host
+      - pnpm_cache:/root/.local/share/pnpm/store # Persist pnpm cache
+    environment:
+      - NODE_ENV=development
+      # Add any other environment variables your platform app needs for dev
+      # - SOME_API_KEY=your_dev_key
+
+  docs:
+    extends:
+      service: base_dev_service
+    command: pnpm run dev --filter=@app/docs
+    ports:
+      - "4001:4001"
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - pnpm_cache:/root/.local/share/pnpm/store
+    environment:
+      - NODE_ENV=development
+
+  marketing:
+    extends:
+      service: base_dev_service
+    command: pnpm run dev --filter=@app/marketing-site
+    ports:
+      - "4002:4002"
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - pnpm_cache:/root/.local/share/pnpm/store
+    environment:
+      - NODE_ENV=development
+
+  admin:
+    extends:
+      service: base_dev_service
+    command: pnpm run dev --filter=@app/admin
+    ports:
+      - "4003:4003"
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - pnpm_cache:/root/.local/share/pnpm/store
+    environment:
+      - NODE_ENV=development
+
+  storybook:
+    extends:
+      service: base_dev_service
+    command: pnpm run dev --filter=@app/storybook # Runs the dev script for @app/storybook
+    ports:
+      - "6006:6006"
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - pnpm_cache:/root/.local/share/pnpm/store
+    environment:
+      - NODE_ENV=development
+      - STORYBOOK_WATCH_PACKAGES=true # May help with monorepo storybook HMR
+
+volumes:
+  pnpm_cache:
+    driver: local

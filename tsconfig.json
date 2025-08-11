@@ -1,0 +1,26 @@
+{
+  "files": [], // No files are compiled by the root tsconfig
+  "references": [
+    {
+      "path": "packages/utils"
+    },
+    {
+      "path": "packages/api-client"
+    },
+    {
+      "path": "packages/api-client-react"
+    },
+    {
+      "path": "packages/ui"
+    },
+    {
+      "path": "packages/auth"
+    },
+    {
+      "path": "packages/app-config"
+    }
+    // Add other TypeScript packages/apps here as needed, for example:
+    // { "path": "apps/platform" },
+    // { "path": "apps/storybook" }
+  ]
+}

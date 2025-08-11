@@ -1,0 +1,16 @@
+{
+  "extends": "@app/tsconfig/react-library.json",
+  "compilerOptions": {
+    "composite": true,
+    "verbatimModuleSyntax": false,
+    "incremental": true,
+    "baseUrl": ".",
+    "paths": {
+      "@ui/*": ["./src/*"]
+    },
+    "moduleResolution": "Bundler",
+    "module": "ESNext"
+  },
+  "include": ["src"],
+  "exclude": ["node_modules"]
+}

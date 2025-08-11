@@ -1,0 +1,467 @@
+ 🗄️ Agent 1: Database Schema & Migration Specialist
+
+  # Database Schema Migration for Dual-Workflow Loan Routing System
+
+  ## Context
+  You're implementing database schema changes for a dual-workflow loan routing system where loans <$2.5M
+  go to Compeer Financial (API-based) and loans ≥$2.5M go to FarmerMac AG Express (form-based). You'll be
+  working in parallel with API and Admin agents using **Claude Squad**.
+
+  ## Access & Tools
+  - **Supabase MCP server access** for direct database operations
+  - Working in parallel with 2 other agents (they can't see your work until convergence)
+  - You're the **source of truth** for schema - other agents will build against your design
+
+  ## Coordination Contract
+  **CRITICAL**: Other agents need these from you:
+  1. **Updated TypeScript types** in `packages/api-client/src/types/supabase.ts`
+  2. **Database schema documentation** with field descriptions
+  3. **Sample data** covering both workflows for testing
+
+  ## Key Architecture Documents
+  - `apps/docs/content/architecture/data-model.mdx` - Complete enhanced schema
+  - `apps/docs/content/architecture/loan-routing.mdx` - Routing logic requirements
+  - `apps/docs/content/architecture/progressive-data.mdx` - Application stages
+
+  ## Required Schema Changes
+
+  ### 1. **Loans Table Enhancements**
+  ```sql
+  -- Critical new columns for workflow routing
+  ALTER TABLE loans ADD COLUMN workflow_type text CHECK (workflow_type IN ('compeer', 'farmermac'));
+  ALTER TABLE loans ADD COLUMN routing_decision_date timestamptz;
+  ALTER TABLE loans ADD COLUMN application_stage text DEFAULT 'draft';
+  ALTER TABLE loans ADD COLUMN routing_criteria jsonb;
+  ALTER TABLE loans ADD COLUMN workflow_session_data jsonb;
+  ALTER TABLE loans ADD COLUMN stage_completion_data jsonb;
+
+  2. New Tables to Create
+
+  -- Application stage tracking
+  CREATE TABLE application_stages (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    loan_id uuid REFERENCES loans(id),
+    stage_name text NOT NULL,
+    status text CHECK (status IN ('pending', 'completed', 'skipped')),
+    completion_percentage integer DEFAULT 0,
+    validation_errors jsonb,
+    completed_at timestamptz,
+    created_at timestamptz DEFAULT now()
+  );
+
+  -- Routing decision audit trail
+  CREATE TABLE routing_decisions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    loan_id uuid REFERENCES loans(id),
+    decision_type text NOT NULL,
+    criteria_used jsonb NOT NULL,
+    result text NOT NULL,
+    decided_by text, -- 'system' or user_id
+    created_at timestamptz DEFAULT now()
+  );
+
+  -- Partner workflow sessions
+  CREATE TABLE workflow_sessions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    loan_id uuid REFERENCES loans(id),
+    workflow_type text NOT NULL,
+    partner_session_id text,
+    session_data jsonb,
+    status text DEFAULT 'active',
+    created_at timestamptz DEFAULT now(),
+    updated_at timestamptz DEFAULT now()
+  );
+
+  -- Co-applicant support
+  CREATE TABLE co_applicants (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    loan_id uuid REFERENCES loans(id),
+    borrower_id uuid REFERENCES borrowers(id),
+    relationship text, -- 'spouse', 'business_partner', etc.
+    primary_applicant boolean DEFAULT false,
+    created_at timestamptz DEFAULT now()
+  );
+
+  PRIORITY TASK: Production-Ready Test Data
+
+  Create comprehensive seed data covering:
+  - 50+ loans across both workflows (25 under $2.5M, 25 over)
+  - All application stages (draft, borrower_info, property_details, etc.)
+  - Routing decisions with realistic criteria
+  - Co-applicants for joint applications
+  - Workflow sessions in various states
+
+  This is critical - other agents need realistic data to build against!
+
+  Tasks (Priority Order)
+
+  1. Schema Implementation - Create all tables, constraints, indexes
+  2. Type Generation - Update packages/api-client/src/types/supabase.ts
+  3. Comprehensive Seed Data - Production-realistic test dataset
+  4. RLS Policies - Security for new workflow data
+  5. Migration Scripts - Reversible, production-ready migrations
+  6. Performance Indexes - Optimize routing queries
+
+  Deliverables for Other Agents
+
+  - Complete schema with all new tables
+  - Updated TypeScript types they can import
+  - Rich test data they can develop against
+  - Clear field documentation for UI building
+
+  Focus on being the solid foundation the other agents can build on!
+
+  ## 🔌 **Agent 2: API Client & Integration Specialist**
+
+  ```markdown
+  # API Client Library for Dual-Workflow Loan System
+
+  ## Context
+  You're enhancing `packages/api-client` for dual-workflow loan routing (Compeer <$2.5M, FarmerMac ≥$2.5M)
+   with progressive data collection. Working in parallel with Database and Admin agents using **Claude
+  Squad**.
+
+  ## Access & Tools
+  - **Supabase MCP server access** for testing your APIs
+  - Database agent is creating schema - build APIs that match the documented architecture
+  - Admin agent will consume your APIs - make them admin-friendly
+
+  ## Coordination Contract
+  **PROVIDE TO ADMIN AGENT**:
+  - **Clean routing APIs** with clear interfaces
+  - **Application stage management** functions
+  - **Workflow session handling**
+  - **Complete JSDoc** for all public functions
+
+  ## Current API Structure
+  - Enhance existing: `loans.data.ts`, `agents.data.ts`, `borrowers.data.ts`
+  - Add new modules in `src/data-access/`
+  - Follow existing patterns and test coverage standards
+
+  ## Architecture Documents
+  - `apps/docs/content/architecture/loan-routing.mdx` - Your core logic
+  - `apps/docs/content/architecture/progressive-data.mdx` - Application stages
+  - `apps/docs/content/architecture/identity-verification.mdx` - Partner integration
+
+  ## API Enhancement Strategy
+
+  ### 1. **Enhance Existing Files**
+  ```typescript
+  // loans.data.ts - ADD these functions:
+  export async function evaluateLoanRouting(client: SupabaseClient, loanId: string):
+  Promise<RoutingDecision>
+  export async function updateApplicationStage(client: SupabaseClient, loanId: string, stage:
+  ApplicationStage): Promise<void>
+  export async function getWorkflowStatus(client: SupabaseClient, loanId: string): Promise<WorkflowStatus>
+
+  // agents.data.ts - ENHANCE for dual workflows
+  export async function getAgentWorkflowMetrics(client: SupabaseClient, agentId: string):
+  Promise<WorkflowMetrics>
+
+  // borrowers.data.ts - ADD co-applicant support
+  export async function addCoApplicant(client: SupabaseClient, loanId: string, borrowerData:
+  BorrowerInsert): Promise<CoApplicant>
+
+  2. New API Modules
+
+  // workflow-routing.data.ts - CORE routing engine
+  export async function evaluateRouting(criteria: RoutingCriteria): Promise<RoutingDecision>
+  export async function applyRoutingRules(loan: Loan): Promise<WorkflowType>
+  export async function getRoutingHistory(loanId: string): Promise<RoutingDecision[]>
+
+  // application-stages.data.ts - Progressive form management
+  export async function getApplicationStages(loanId: string): Promise<ApplicationStage[]>
+  export async function validateStageCompletion(loanId: string, stage: string): Promise<ValidationResult>
+  export async function progressToNextStage(loanId: string): Promise<ApplicationStage>
+  export async function getStageCompletionPercentage(loanId: string): Promise<number>
+
+  // partner-sessions.data.ts - Workflow session management
+  export async function initializeWorkflowSession(loanId: string, workflowType: WorkflowType): 
+  Promise<WorkflowSession>
+  export async function updateSessionStatus(sessionId: string, status: SessionStatus): Promise<void>
+  export async function getSessionData(sessionId: string): Promise<WorkflowSession>
+
+  // co-applicants.data.ts - Joint application support
+  export async function createCoApplicant(loanId: string, applicantData: CoApplicantInsert): 
+  Promise<CoApplicant>
+  export async function getCoApplicants(loanId: string): Promise<CoApplicant[]>
+  export async function removeCoApplicant(coApplicantId: string): Promise<void>
+
+  3. Core Business Logic
+
+  // THE KEY ROUTING FUNCTION - Admin will use this heavily:
+  export interface LoanRoutingService {
+    /**
+     * Evaluates loan routing based on amount and criteria
+     * @param loan - Loan to evaluate
+     * @returns Promise<RoutingDecision> - Compeer or FarmerMac with reasoning
+     */
+    evaluateRouting(loan: Loan): Promise<RoutingDecision>;
+
+    /**
+     * Gets current application stage and next steps
+     * @param loanId - Loan identifier  
+     * @returns Promise<ApplicationProgress> - Current stage, completion %, next steps
+     */
+    getApplicationProgress(loanId: string): Promise<ApplicationProgress>;
+  }
+
+  // $2.5M threshold logic (CRITICAL):
+  const FARMERMAC_THRESHOLD = 2_500_000;
+  export function determineWorkflowType(loanAmount: number): WorkflowType {
+    return loanAmount >= FARMERMAC_THRESHOLD ? 'farmermac' : 'compeer';
+  }
+
+  Testing Requirements (CRITICAL)
+
+  - Unit tests for ALL new functions (80%+ coverage required)
+  - Edge case testing: $2,499,999 vs $2,500,000 vs $2,500,001
+  - Mock realistic data for both workflows
+  - Integration tests with actual database calls
+
+  JSDoc Requirements (Admin depends on this!)
+
+  /**
+   * Evaluates loan routing based on business rules
+   * 
+   * @example
+   * ```typescript
+   * const decision = await evaluateRouting(client, {
+   *   loanAmount: 1500000,
+   *   propertyType: 'farm'
+   * });
+   * console.log(decision.workflowType); // 'compeer'
+   * ```
+   * 
+   * @param client - Supabase client instance
+   * @param criteria - Loan routing criteria
+   * @returns Promise resolving to routing decision with reasoning
+   * @throws {ValidationError} When criteria is invalid
+   */
+
+  Success Criteria
+
+  - All existing tests pass
+  - Clean APIs that hide workflow complexity
+  - Complete JSDoc with examples
+  - Routing logic matches $2.5M threshold exactly
+  - Admin-friendly functions for management UI
+
+  Build the API layer that makes dual workflows feel seamless!
+
+  ## 🎛️ **Agent 3: Admin Dashboard Enhancement Specialist**
+
+  ```markdown
+  # Admin UI Enhancements for Dual-Workflow Management
+
+  ## Context
+  You're enhancing `apps/admin` to manage dual-workflow loan routing. Working in parallel with Database
+  and API agents using **Claude Squad**. You'll consume APIs and display new schema data they're creating.
+
+  ## Access & Tools
+  - **Supabase MCP server access** for direct data querying if needed
+  - API agent is building routing/workflow APIs you'll consume
+  - Database agent is creating schema with rich test data
+
+  ## Admin Role-Based Access Control
+  Based on our current schema (`app_role: 'borrower' | 'agent' | 'realtor'`), implement:
+
+  ```typescript
+  // Admin permission levels:
+  type AdminRole = 'admin_viewer' | 'admin_manager' | 'admin_super';
+
+  const ADMIN_PERMISSIONS = {
+    admin_viewer: {
+      canView: ['loans', 'applications', 'analytics'],
+      canEdit: [],
+      canManage: []
+    },
+    admin_manager: {
+      canView: ['loans', 'applications', 'analytics', 'routing'],
+      canEdit: ['loan_status', 'application_stages'],
+      canManage: ['agents', 'routing_rules']
+    },
+    admin_super: {
+      canView: ['*'],
+      canEdit: ['*'],
+      canManage: ['*', 'system_settings', 'workflow_thresholds']
+    }
+  };
+
+  Architecture Documents
+
+  - apps/docs/content/architecture/loan-routing.mdx - What to display
+  - apps/docs/content/architecture/progressive-data.mdx - Stage tracking UI
+  - apps/docs/content/architecture/overview.mdx - Admin requirements
+
+  Required Admin Enhancements
+
+  1. Enhanced Loan Dashboard
+
+  // apps/admin/src/app/loans/page.tsx - ENHANCE existing
+  - Add workflow type column (Compeer/FarmerMac badge)
+  - Add routing decision date
+  - Add application stage progress bar
+  - Add partner session status indicator
+  - Filter by workflow type
+  - Sort by routing date
+
+  // NEW: apps/admin/src/app/loans/[id]/workflow/page.tsx
+  - Workflow timeline visualization
+  - Routing decision audit trail
+  - Partner session details
+  - Manual workflow override (admin_super only)
+
+  2. New Workflow Management Pages
+
+  // apps/admin/src/app/routing/page.tsx - NEW
+  - Current routing rules display
+  - $2.5M threshold management (admin_super)
+  - Routing analytics dashboard
+  - Failed routing investigation
+
+  // apps/admin/src/app/applications/page.tsx - NEW  
+  - Application stage funnel view
+  - Stage completion analytics
+  - Stuck applications alerts
+  - Stage validation error summary
+
+  3. Key Components to Build
+
+  // Critical UI components:
+
+  // WorkflowStatusBadge.tsx
+  interface WorkflowStatusBadgeProps {
+    workflowType: 'compeer' | 'farmermac';
+    status: 'active' | 'completed' | 'failed';
+  }
+
+  // ApplicationStageTracker.tsx  
+  interface ApplicationStageTrackerProps {
+    loanId: string;
+    stages: ApplicationStage[];
+    currentStage: string;
+    completionPercentage: number;
+  }
+
+  // RoutingDecisionCard.tsx
+  interface RoutingDecisionCardProps {
+    decision: RoutingDecision;
+    criteria: RoutingCriteria;
+    canOverride: boolean; // Based on admin role
+  }
+
+  // WorkflowAnalyticsDashboard.tsx
+  interface WorkflowAnalyticsProps {
+    dateRange: DateRange;
+    workflowType?: 'compeer' | 'farmermac' | 'all';
+  }
+
+  4. Enhanced Data Tables
+
+  // Loan listing enhancements:
+  const LOAN_COLUMNS = [
+    'id',
+    'borrower_name',
+    'loan_amount',
+    'workflow_type', // NEW: Badge component
+    'application_stage', // NEW: Progress indicator  
+    'routing_date', // NEW: When routed
+    'partner_status', // NEW: Session status
+    'created_at'
+  ];
+
+  // Add powerful filtering:
+  - Filter by workflow type
+  - Filter by application stage
+  - Filter by routing date range
+  - Filter by partner session status
+
+  5. Analytics & Reporting
+
+  // apps/admin/src/app/analytics/workflow/page.tsx - NEW
+  interface WorkflowAnalytics {
+    totalLoans: number;
+    compeerLoans: number;
+    farmermacLoans: number;
+    averageCompletionTime: number;
+    stageDropoffRates: Record<string, number>;
+    routingAccuracy: number;
+  }
+
+  // Key metrics to display:
+  - Loans by workflow type (pie chart)
+  - Application stage funnel (conversion rates)
+  - Average time per stage
+  - Routing decision accuracy
+  - Partner performance comparison
+
+  API Integration Strategy
+
+  // Use these APIs from Agent 2 (trust they'll exist):
+  import {
+    evaluateRouting,
+    getApplicationStages,
+    getRoutingHistory,
+    getWorkflowSession,
+    getStageCompletionPercentage
+  } from '@app/api-client';
+
+  // Example usage in admin components:
+  const WorkflowOverview = ({ loanId }: { loanId: string }) => {
+    const { data: stages } = useSWR(`/loans/${loanId}/stages`,
+      () => getApplicationStages(client, loanId)
+    );
+
+    const { data: routing } = useSWR(`/loans/${loanId}/routing`,
+      () => getRoutingHistory(client, loanId)
+    );
+
+    return (
+      <div>
+        <ApplicationStageTracker stages={stages} />
+        <RoutingDecisionCard decision={routing[0]} />
+      </div>
+    );
+  };
+
+  Success Criteria
+
+  - Clear workflow visibility - Admins instantly see Compeer vs FarmerMac
+  - Application tracking - Progress through all stages visible
+  - Routing transparency - Decision criteria and audit trail accessible
+  - Role-based access - Different admin levels see appropriate features
+  - Performance monitoring - Analytics drive workflow optimization
+  - Problem identification - Stuck applications and routing failures highlighted
+
+  Priority Tasks
+
+  1. Audit existing admin - Identify all loan/application views needing updates
+  2. Enhanced loan dashboard - Add workflow columns and filtering
+  3. Application stage tracking - Visual progress indicators
+  4. Routing management - Decision history and override capabilities
+  5. Analytics dashboard - Workflow performance metrics
+  6. Permission implementation - Role-based feature access
+
+  Build admin tools that give complete control and visibility over the dual-workflow system!
+
+  ---
+
+  ## 🚀 **Claude Squad Coordination Strategy**
+
+  With **claude-squad**, here's the optimal approach:
+
+  ### **Parallel Execution** ✅
+  1. **All agents start simultaneously** - they'll work against documented interfaces
+  2. **Database agent** provides foundation (schema + test data)
+  3. **API agent** builds against schema docs
+  4. **Admin agent** builds against API docs
+
+  ### **Convergence Strategy**
+  1. **Database finishes first** - pushes schema + types
+  2. **API agent integrates** - updates with real types + tests against real data
+  3. **Admin agent integrates** - connects to real APIs + displays real data
+  4. **Final testing** - all pieces together
+
+  This parallel approach with **claude-squad** should work perfectly! Each agent has clear contracts and
+  can work independently.

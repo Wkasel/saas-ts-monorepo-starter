@@ -1,0 +1,558 @@
+# Progressive Data Collection
+
+The platform supports **incremental data collection** through multi-step application flows, allowing users to start applications with minimal information and complete them over time.
+
+## Core Principles
+
+### 1. **Minimal Entry Barrier**
+- Applications can start with just a loan amount estimate
+- Required fields are requested progressively
+- Users can save and resume applications at any stage
+
+### 2. **Intelligent Form Flow**
+- Dynamic field requirements based on user responses
+- Skip irrelevant sections automatically
+- Progress tracking with completion percentages
+
+### 3. **Workflow-Aware Collection**
+- Different data requirements for Compeer vs FarmerMac
+- Routing decisions made when sufficient data available
+- Workflow-specific validation rules
+
+## Application Stages
+
+### Stage Definition System
+
+```typescript
+interface ApplicationStage {
+  id: string;
+  name: string;
+  description: string;
+  required_fields: string[];
+  optional_fields: string[];
+  validation_rules: ValidationRule[];
+  next_stage: string | null;
+  completion_weight: number; // Percentage weight for progress calculation
+}
+
+const APPLICATION_STAGES: Record<string, ApplicationStage> = {
+  draft: {
+    id: 'draft',
+    name: 'Getting Started',
+    description: 'Basic loan information',
+    required_fields: [],
+    optional_fields: ['loan_amount', 'purchase_price'],
+    validation_rules: [],
+    next_stage: 'borrower_info',
+    completion_weight: 5
+  },
+  
+  borrower_info: {
+    id: 'borrower_info',
+    name: 'Personal Information',
+    description: 'Tell us about yourself',
+    required_fields: [
+      'borrower.first_name',
+      'borrower.last_name', 
+      'borrower.email',
+      'borrower.mobile_phone'
+    ],
+    optional_fields: [
+      'borrower.middle_name',
+      'borrower.preferred_first_name'
+    ],
+    validation_rules: [
+      { field: 'borrower.email', rule: 'email_format' },
+      { field: 'borrower.mobile_phone', rule: 'phone_format' }
+    ],
+    next_stage: 'address_info',
+    completion_weight: 15
+  },
+  
+  address_info: {
+    id: 'address_info',
+    name: 'Address Information',
+    description: 'Your current address',
+    required_fields: [
+      'borrower.current_street',
+      'borrower.current_city',
+      'borrower.current_state',
+      'borrower.current_zip'
+    ],
+    optional_fields: ['borrower.address_2'],
+    validation_rules: [
+      { field: 'borrower.current_zip', rule: 'zip_code_format' },
+      { field: 'borrower.current_state', rule: 'state_code' }
+    ],
+    next_stage: 'financial_info',
+    completion_weight: 15
+  },
+  
+  financial_info: {
+    id: 'financial_info',
+    name: 'Financial Information',
+    description: 'Your assets and income',
+    required_fields: [
+      'borrower.total_assets',
+      'borrower.gross_farm_income'
+    ],
+    optional_fields: [
+      'borrower.non_farm_income',
+      'borrower.total_liabilities'
+    ],
+    validation_rules: [
+      { field: 'borrower.total_assets', rule: 'positive_number' },
+      { field: 'borrower.gross_farm_income', rule: 'positive_number' }
+    ],
+    next_stage: 'property_info',
+    completion_weight: 25
+  },
+  
+  property_info: {
+    id: 'property_info',
+    name: 'Property Details',
+    description: 'Information about the property',
+    required_fields: [
+      'loan.property_county_state',
+      'loan.acres'
+    ],
+    optional_fields: [
+      'loan.section',
+      'loan.township',
+      'loan.range'
+    ],
+    validation_rules: [
+      { field: 'loan.property_county_state', rule: 'fips_code' },
+      { field: 'loan.acres', rule: 'positive_number' }
+    ],
+    next_stage: 'review',
+    completion_weight: 20
+  },
+  
+  review: {
+    id: 'review',
+    name: 'Review & Submit',
+    description: 'Review your information and submit',
+    required_fields: [], // All previous stages must be complete
+    optional_fields: [],
+    validation_rules: [],
+    next_stage: null,
+    completion_weight: 20
+  }
+};
+```
+
+### Dynamic Stage Requirements
+
+Different workflows may have different requirements:
+
+```typescript
+class StageRequirementsService {
+  getStageRequirements(
+    stageId: string, 
+    workflowType: 'compeer' | 'farmermac' | null,
+    applicationData: any
+  ): ApplicationStage {
+    const baseStage = APPLICATION_STAGES[stageId];
+    
+    if (workflowType === 'farmermac') {
+      return this.enhanceForFarmerMac(baseStage, applicationData);
+    }
+    
+    if (workflowType === 'compeer') {
+      return this.enhanceForCompeer(baseStage, applicationData);
+    }
+    
+    // Return minimal requirements before routing decision
+    return baseStage;
+  }
+  
+  private enhanceForFarmerMac(
+    stage: ApplicationStage, 
+    data: any
+  ): ApplicationStage {
+    if (stage.id === 'financial_info') {
+      return {
+        ...stage,
+        required_fields: [
+          ...stage.required_fields,
+          'borrower.date_of_birth',
+          'borrower.marital_status',
+          'borrower.years_at_current_address',
+          'borrower.year_began_farming'
+        ]
+      };
+    }
+    
+    return stage;
+  }
+  
+  private enhanceForCompeer(
+    stage: ApplicationStage, 
+    data: any
+  ): ApplicationStage {
+    if (stage.id === 'financial_info') {
+      return {
+        ...stage,
+        required_fields: [
+          ...stage.required_fields,
+          'borrower.ssn' // Required for Compeer identity verification
+        ]
+      };
+    }
+    
+    return stage;
+  }
+}
+```
+
+## Database Schema for Progressive Collection
+
+### Application Progress Tracking
+
+```sql
+-- Enhanced loans table with stage tracking
+ALTER TABLE loans ADD COLUMN application_stage text DEFAULT 'draft';
+ALTER TABLE loans ADD COLUMN completion_percentage integer DEFAULT 0;
+ALTER TABLE loans ADD COLUMN stage_data jsonb DEFAULT '{}';
+ALTER TABLE loans ADD COLUMN last_stage_completed text;
+ALTER TABLE loans ADD COLUMN last_stage_completed_at timestamptz;
+
+-- Detailed stage completion tracking
+CREATE TABLE application_progress (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  loan_id uuid REFERENCES loans(id) ON DELETE CASCADE,
+  stage_id text NOT NULL,
+  stage_name text NOT NULL,
+  started_at timestamptz DEFAULT now(),
+  completed_at timestamptz,
+  fields_completed text[] DEFAULT '{}',
+  fields_required text[] DEFAULT '{}',
+  validation_errors jsonb,
+  stage_data jsonb DEFAULT '{}',
+  created_at timestamptz DEFAULT now(),
+  updated_at timestamptz DEFAULT now()
+);
+
+-- User session tracking for partial completion
+CREATE TABLE application_sessions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  loan_id uuid REFERENCES loans(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL,
+  session_token text UNIQUE NOT NULL,
+  current_stage text,
+  session_data jsonb DEFAULT '{}',
+  expires_at timestamptz,
+  created_at timestamptz DEFAULT now(),
+  last_accessed_at timestamptz DEFAULT now()
+);
+
+-- Indexes for performance
+CREATE INDEX idx_application_progress_loan_id ON application_progress(loan_id);
+CREATE INDEX idx_application_progress_stage_id ON application_progress(stage_id);
+CREATE INDEX idx_application_sessions_loan_id ON application_sessions(loan_id);
+CREATE INDEX idx_application_sessions_token ON application_sessions(session_token);
+```
+
+### Progressive Data Service
+
+```typescript
+interface ApplicationProgressService {
+  // Stage management
+  getCurrentStage(loanId: string): Promise<ApplicationStage>;
+  advanceToNextStage(loanId: string): Promise<ApplicationStage>;
+  canAdvanceToStage(loanId: string, targetStage: string): Promise<boolean>;
+  
+  // Data collection
+  saveStageData(loanId: string, stageId: string, data: any): Promise<void>;
+  getStageData(loanId: string, stageId: string): Promise<any>;
+  validateStageData(stageId: string, data: any): Promise<ValidationResult>;
+  
+  // Progress tracking
+  calculateCompletionPercentage(loanId: string): Promise<number>;
+  getCompletedStages(loanId: string): Promise<string[]>;
+  getNextRequiredFields(loanId: string): Promise<string[]>;
+}
+
+class ProgressiveApplicationService implements ApplicationProgressService {
+  constructor(private client: SupabaseClient<Database>) {}
+  
+  async saveStageData(
+    loanId: string, 
+    stageId: string, 
+    data: any
+  ): Promise<void> {
+    // Validate the data for this stage
+    const validation = await this.validateStageData(stageId, data);
+    
+    if (!validation.isValid) {
+      throw new ValidationError('Invalid data for stage', validation.errors);
+    }
+    
+    // Save data to appropriate tables (loans, borrowers, etc.)
+    await this.persistStageData(loanId, stageId, data);
+    
+    // Update progress tracking
+    await this.updateStageProgress(loanId, stageId, data);
+    
+    // Check if ready to advance or route
+    await this.checkAdvancementOpportunities(loanId);
+  }
+  
+  async calculateCompletionPercentage(loanId: string): Promise<number> {
+    const completedStages = await this.getCompletedStages(loanId);
+    const workflow = await this.getWorkflowType(loanId);
+    
+    const requiredStages = this.getRequiredStagesForWorkflow(workflow);
+    const totalWeight = requiredStages.reduce(
+      (sum, stage) => sum + APPLICATION_STAGES[stage].completion_weight, 
+      0
+    );
+    
+    const completedWeight = completedStages.reduce(
+      (sum, stageId) => sum + APPLICATION_STAGES[stageId].completion_weight,
+      0
+    );
+    
+    return Math.round((completedWeight / totalWeight) * 100);
+  }
+  
+  private async checkAdvancementOpportunities(loanId: string): Promise<void> {
+    // Check if we have enough data for routing decision
+    const routingService = new LoanRoutingService(this.client);
+    const routingReadiness = await routingService.checkRoutingReadiness(loanId);
+    
+    if (routingReadiness.ready && !await this.isRouted(loanId)) {
+      await routingService.routeLoan(loanId);
+    }
+    
+    // Check if we can advance to next stage
+    const currentStage = await this.getCurrentStage(loanId);
+    if (currentStage.next_stage && await this.canAdvanceToStage(loanId, currentStage.next_stage)) {
+      await this.advanceToNextStage(loanId);
+    }
+  }
+}
+```
+
+## Validation Framework
+
+### Field-Level Validation
+
+```typescript
+interface ValidationRule {
+  field: string;
+  rule: string;
+  params?: any;
+  message?: string;
+}
+
+interface ValidationResult {
+  isValid: boolean;
+  errors: ValidationError[];
+  warnings: ValidationWarning[];
+}
+
+class FieldValidator {
+  private rules: Map<string, (value: any, params?: any) => boolean> = new Map([
+    ['required', (value) => value !== null && value !== undefined && value !== ''],
+    ['email_format', (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)],
+    ['phone_format', (value) => /^\d{10}$/.test(value.replace(/\D/g, ''))],
+    ['ssn_format', (value) => /^\d{9}$/.test(value.replace(/\D/g, ''))],
+    ['zip_code_format', (value) => /^\d{5}(-\d{4})?$/.test(value)],
+    ['fips_code', (value) => /^\d{5}$/.test(value)],
+    ['positive_number', (value) => Number(value) > 0],
+    ['currency', (value) => /^\d+(\.\d{2})?$/.test(value)]
+  ]);
+  
+  validateField(field: string, value: any, rules: ValidationRule[]): ValidationResult {
+    const errors: ValidationError[] = [];
+    const warnings: ValidationWarning[] = [];
+    
+    for (const rule of rules) {
+      const validator = this.rules.get(rule.rule);
+      if (!validator) {
+        throw new Error(`Unknown validation rule: ${rule.rule}`);
+      }
+      
+      if (!validator(value, rule.params)) {
+        errors.push({
+          field: rule.field,
+          rule: rule.rule,
+          message: rule.message || `Invalid ${field}`,
+          value
+        });
+      }
+    }
+    
+    return {
+      isValid: errors.length === 0,
+      errors,
+      warnings
+    };
+  }
+}
+```
+
+### Stage-Level Validation
+
+```typescript
+class StageValidator {
+  async validateStage(
+    stageId: string, 
+    data: any, 
+    workflowType?: string
+  ): Promise<ValidationResult> {
+    const stage = this.getStageDefinition(stageId, workflowType);
+    const errors: ValidationError[] = [];
+    
+    // Validate required fields
+    for (const field of stage.required_fields) {
+      const value = this.getNestedValue(data, field);
+      if (!this.isPresent(value)) {
+        errors.push({
+          field,
+          rule: 'required',
+          message: `${field} is required for this stage`
+        });
+      }
+    }
+    
+    // Validate field formats
+    for (const rule of stage.validation_rules) {
+      const value = this.getNestedValue(data, rule.field);
+      if (this.isPresent(value)) {
+        const fieldResult = await this.validateField(rule.field, value, [rule]);
+        errors.push(...fieldResult.errors);
+      }
+    }
+    
+    return {
+      isValid: errors.length === 0,
+      errors,
+      warnings: []
+    };
+  }
+}
+```
+
+## User Experience Features
+
+### Auto-Save Functionality
+
+```typescript
+class AutoSaveService {
+  private saveInterval = 30000; // 30 seconds
+  private pendingChanges = new Map<string, any>();
+  
+  startAutoSave(loanId: string): void {
+    const interval = setInterval(async () => {
+      const changes = this.pendingChanges.get(loanId);
+      if (changes) {
+        await this.saveChanges(loanId, changes);
+        this.pendingChanges.delete(loanId);
+      }
+    }, this.saveInterval);
+    
+    // Clean up on page unload
+    window.addEventListener('beforeunload', () => {
+      clearInterval(interval);
+      if (this.pendingChanges.has(loanId)) {
+        // Synchronous save for critical data
+        navigator.sendBeacon('/api/autosave', JSON.stringify({
+          loanId,
+          data: this.pendingChanges.get(loanId)
+        }));
+      }
+    });
+  }
+  
+  queueChange(loanId: string, field: string, value: any): void {
+    const existing = this.pendingChanges.get(loanId) || {};
+    this.pendingChanges.set(loanId, {
+      ...existing,
+      [field]: value,
+      last_modified: new Date().toISOString()
+    });
+  }
+}
+```
+
+### Progress Indicators
+
+```typescript
+interface ProgressIndicator {
+  current_stage: string;
+  completed_stages: string[];
+  completion_percentage: number;
+  next_stage: string | null;
+  estimated_time_remaining: number; // minutes
+  can_submit: boolean;
+}
+
+class ProgressTrackingService {
+  async getProgressIndicator(loanId: string): Promise<ProgressIndicator> {
+    const loan = await getLoanById(this.client, loanId);
+    const completedStages = await this.getCompletedStages(loanId);
+    const completionPercentage = await this.calculateCompletionPercentage(loanId);
+    
+    return {
+      current_stage: loan.application_stage || 'draft',
+      completed_stages: completedStages,
+      completion_percentage: completionPercentage,
+      next_stage: this.getNextStage(loan.application_stage),
+      estimated_time_remaining: this.estimateTimeRemaining(completionPercentage),
+      can_submit: completionPercentage >= 100
+    };
+  }
+  
+  private estimateTimeRemaining(completionPercentage: number): number {
+    // Average time per application is 45 minutes
+    const avgTotalTime = 45;
+    const remainingPercentage = (100 - completionPercentage) / 100;
+    return Math.round(avgTotalTime * remainingPercentage);
+  }
+}
+```
+
+## API Design for Progressive Data
+
+### RESTful Endpoints
+
+```typescript
+// Application stage management
+GET    /api/loans/{id}/progress           // Get current progress
+POST   /api/loans/{id}/stages/{stage}     // Save stage data
+GET    /api/loans/{id}/stages/{stage}     // Get stage data
+PUT    /api/loans/{id}/advance             // Advance to next stage
+
+// Progressive data collection
+PATCH  /api/loans/{id}                     // Update loan data progressively
+POST   /api/loans/{id}/validate           // Validate current data
+GET    /api/loans/{id}/requirements        // Get next required fields
+
+// Application sessions
+POST   /api/applications/resume           // Resume application by token
+POST   /api/applications/autosave         // Auto-save changes
+```
+
+### TypeScript API Client
+
+```typescript
+export interface ProgressiveApplicationClient {
+  // Stage management
+  getCurrentProgress(loanId: string): Promise<ProgressIndicator>;
+  saveStageData(loanId: string, stage: string, data: any): Promise<void>;
+  advanceStage(loanId: string): Promise<ApplicationStage>;
+  
+  // Data validation
+  validateStageData(stage: string, data: any): Promise<ValidationResult>;
+  getRequiredFields(loanId: string): Promise<string[]>;
+  
+  // Session management
+  resumeApplication(token: string): Promise<Loan>;
+  autoSave(loanId: string, data: any): Promise<void>;
+}
+```
+
+This progressive data collection system ensures users can start applications quickly while providing the flexibility to collect comprehensive data as needed for different workflow requirements.

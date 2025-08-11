@@ -1,0 +1,509 @@
+# Enhanced Data Model
+
+The National Ag Finance platform uses a **progressive, workflow-agnostic data model** designed to support multiple financial partners and incremental data collection through multi-step application flows.
+
+## Core Design Principles
+
+### 1. **Progressive Data Collection**
+- Most fields are nullable to support partial applications
+- Applications can be started with minimal information
+- Data requirements enforced at validation layer, not database constraints
+
+### 2. **Workflow Agnostic**
+- Single schema supports both Compeer and FarmerMac workflows
+- Workflow-specific data stored in JSON fields
+- Routing decisions made at application layer
+
+### 3. **Flexible Relationships**
+- Support for individual and business entity applicants
+- Multiple applicants per loan (co-applicants)
+- Extensible for future financial partners
+
+## Enhanced Entity Relationship Diagram
+
+```mermaid
+erDiagram
+  borrowers ||--o{ loans : "primary_borrower"
+  borrowers ||--o{ co_applicants : "individual"
+  entities ||--o{ co_applicants : "business"
+  loans ||--o{ co_applicants : "applies_for"
+  loans ||--o{ application_progress : "tracks"
+  loans ||--o{ identity_verifications : "requires"
+  loans ||--o{ routing_decisions : "routed_by"
+  borrowers ||--o{ identity_verifications : "verifies"
+  borrowers ||--o{ consents : "grants"
+  agents ||--o{ referrals : "makes"
+  loans ||--o{ referrals : "generates"
+  
+  borrowers {
+    uuid id PK
+    text first_name "nullable for progressive collection"
+    text last_name "nullable for progressive collection"
+    text middle_name "nullable"
+    text preferred_first_name "nullable"
+    text ssn "encrypted, nullable until required"
+    text email "nullable until required"
+    text mobile_phone "nullable"
+    text home_phone "nullable"
+    text current_street "nullable"
+    text current_city "nullable"
+    text current_state "nullable"
+    text current_zip "nullable"
+    text address_2 "nullable"
+    integer at_current_address_since "nullable"
+    date date_of_birth "nullable"
+    text marital_status "nullable"
+    text hq_state_county "FIPS code, nullable"
+    integer year_began_farming "nullable"
+    text farm_involve_type "nullable"
+    text primary_industry "nullable"
+    numeric total_assets "nullable"
+    numeric total_liabilities "nullable"
+    numeric gross_farm_income "nullable"
+    numeric non_farm_income "nullable"
+    text employee_director_relationship "nullable"
+    text gender "nullable"
+    text communication_preference "nullable"
+    boolean us_citizen "nullable"
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  
+  entities {
+    uuid id PK
+    text entity_type "LLC, Corporation, etc."
+    text business_name
+    text federal_tax_id "encrypted"
+    text business_phone "nullable"
+    text business_street
+    text business_city
+    text business_state
+    text business_zip
+    text business_county "nullable"
+    integer at_current_address_since "nullable"
+    text description_of_business "nullable"
+    text principal_name
+    text principal_title
+    date principal_date_of_birth
+    numeric principal_ownership_percent
+    text principal_home_address "nullable"
+    text principal_email
+    text principal_phone
+    text trustee_names "nullable"
+    text trust_state "nullable"
+    date trust_date "nullable"
+    integer year_began_farming "nullable"
+    text primary_industry "nullable"
+    numeric total_assets "nullable"
+    numeric total_liabilities "nullable"
+    numeric gross_farm_income "nullable"
+    numeric non_farm_income "nullable"
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  
+  loans {
+    uuid id PK
+    text partner_transaction_id "unique, generated"
+    uuid borrower_id "FK, nullable for progressive collection"
+    numeric loan_amount "nullable until specified"
+    numeric purchase_price "nullable until specified"
+    numeric downpayment_amount "nullable"
+    numeric collateral_amount "nullable"
+    numeric acres "nullable"
+    text property_county_state "FIPS code, nullable"
+    text section "nullable"
+    text township "nullable"
+    text range "nullable"
+    loan_status_enum status "default pending"
+    text payment_frequency "nullable"
+    boolean is_combined_financials "nullable"
+    text workflow_type "compeer|farmermac, nullable until routed"
+    timestamptz routing_decision_date "nullable"
+    jsonb routing_criteria "nullable"
+    text application_stage "default draft"
+    integer completion_percentage "default 0"
+    jsonb workflow_data "workflow-specific data"
+    text compeer_session_id "nullable"
+    text farmermac_application_id "nullable"
+    text loan_number "from partner, nullable"
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  
+  co_applicants {
+    uuid id PK
+    uuid loan_id FK
+    uuid borrower_id "FK, nullable for individual"
+    uuid entity_id "FK, nullable for business"
+    text relationship_to_primary
+    boolean is_primary "default false"
+    text borrower_type "Primary|Comaker"
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  
+  application_progress {
+    uuid id PK
+    uuid loan_id FK
+    text stage_id
+    text stage_name
+    text_array fields_completed
+    text_array fields_required
+    jsonb validation_errors "nullable"
+    jsonb stage_data
+    timestamptz started_at
+    timestamptz completed_at "nullable"
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  
+  identity_verifications {
+    uuid id PK
+    uuid loan_id FK
+    uuid borrower_id FK
+    text verification_type "compeer_plaid|manual_review"
+    text verification_provider
+    text verification_status "pending|verified|failed"
+    text verification_session_id "nullable"
+    jsonb verification_response "nullable"
+    jsonb verification_metadata "nullable"
+    uuid_array document_ids "nullable"
+    uuid reviewer_id "nullable"
+    text reviewer_notes "nullable"
+    timestamptz initiated_at
+    timestamptz completed_at "nullable"
+    timestamptz expires_at "nullable"
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  
+  routing_decisions {
+    uuid id PK
+    uuid loan_id FK
+    jsonb decision_factors
+    text selected_workflow
+    text_array alternative_workflows "nullable"
+    numeric decision_confidence
+    text decided_by "system|user_id"
+    timestamptz decided_at
+  }
+```
+
+## Enhanced Enumerations
+
+```sql
+-- Existing enums
+CREATE TYPE loan_status_enum AS ENUM ('Pending', 'Submitted', 'Approved', 'Denied');
+CREATE TYPE referral_status_enum AS ENUM ('Submitted', 'Approved');
+CREATE TYPE consent_type_enum AS ENUM ('Data Sharing', 'Marketing');
+CREATE TYPE consent_status_enum AS ENUM ('Granted', 'Revoked');
+
+-- New enums for enhanced functionality
+CREATE TYPE entity_type_enum AS ENUM (
+  'LLC', 'Partnership', 'Corporation', 'Cooperative', 
+  'Trust', 'Estate/Guardianship', 'Other'
+);
+
+CREATE TYPE farm_involve_enum AS ENUM (
+  'Full Time Farmer', 'Part Time Farmer', 'Landlord', 
+  'Farm Related Service Business', 'Other'
+);
+
+CREATE TYPE industry_enum AS ENUM (
+  'Corn', 'Soybeans', 'Corn-Soybean Rotation', 
+  'Other Grain', 'Other Grain (Unclassified)'
+);
+
+CREATE TYPE marital_status_enum AS ENUM (
+  'Married', 'Unmarried', 'Separated'
+);
+
+CREATE TYPE relationship_enum AS ENUM (
+  'Spouse', 'Child', 'Parent', 'Sibling', 'In-Law', 
+  'Owned By', 'Owner Of', 'Partner', 'Trust', 'Trustee', 
+  'Other Family Relationship'
+);
+
+CREATE TYPE payment_frequency_enum AS ENUM (
+  'Annual', 'Semi-Annual', 'Quarterly', 'Monthly'
+);
+
+CREATE TYPE borrower_type_enum AS ENUM ('Primary', 'Comaker');
+
+CREATE TYPE verification_status_enum AS ENUM (
+  'pending', 'in_progress', 'verified', 'failed', 'expired'
+);
+
+CREATE TYPE application_stage_enum AS ENUM (
+  'draft', 'borrower_info', 'address_info', 'financial_info', 
+  'property_info', 'review', 'submitted'
+);
+
+CREATE TYPE workflow_type_enum AS ENUM ('compeer', 'farmermac');
+```
+
+## Progressive Data Collection Schema
+
+### Nullable Field Strategy
+
+The database schema supports progressive data collection by making most fields nullable:
+
+```sql
+-- Example: Enhanced borrowers table
+ALTER TABLE borrowers ALTER COLUMN first_name DROP NOT NULL;
+ALTER TABLE borrowers ALTER COLUMN last_name DROP NOT NULL;
+ALTER TABLE borrowers ALTER COLUMN email DROP NOT NULL;
+ALTER TABLE borrowers ALTER COLUMN ssn DROP NOT NULL;
+
+-- Add new nullable fields for comprehensive data collection
+ALTER TABLE borrowers ADD COLUMN middle_name text;
+ALTER TABLE borrowers ADD COLUMN preferred_first_name text;
+ALTER TABLE borrowers ADD COLUMN home_phone text;
+ALTER TABLE borrowers ADD COLUMN address_2 text;
+ALTER TABLE borrowers ADD COLUMN at_current_address_since integer;
+ALTER TABLE borrowers ADD COLUMN date_of_birth date;
+ALTER TABLE borrowers ADD COLUMN marital_status marital_status_enum;
+ALTER TABLE borrowers ADD COLUMN year_began_farming integer;
+ALTER TABLE borrowers ADD COLUMN farm_involve_type farm_involve_enum;
+ALTER TABLE borrowers ADD COLUMN primary_industry industry_enum;
+ALTER TABLE borrowers ADD COLUMN total_liabilities numeric(14,2);
+ALTER TABLE borrowers ADD COLUMN non_farm_income numeric(14,2);
+ALTER TABLE borrowers ADD COLUMN employee_director_relationship relationship_enum;
+ALTER TABLE borrowers ADD COLUMN gender text CHECK (gender IN ('Male', 'Female'));
+ALTER TABLE borrowers ADD COLUMN communication_preference text;
+ALTER TABLE borrowers ADD COLUMN us_citizen boolean;
+```
+
+### Workflow-Specific Data Storage
+
+```sql
+-- Enhanced loans table for dual workflow support
+ALTER TABLE loans ALTER COLUMN borrower_id DROP NOT NULL;
+ALTER TABLE loans ALTER COLUMN loan_amount DROP NOT NULL;
+ALTER TABLE loans ALTER COLUMN purchase_price DROP NOT NULL;
+
+-- Add workflow management fields
+ALTER TABLE loans ADD COLUMN workflow_type workflow_type_enum;
+ALTER TABLE loans ADD COLUMN routing_decision_date timestamptz;
+ALTER TABLE loans ADD COLUMN routing_criteria jsonb;
+ALTER TABLE loans ADD COLUMN application_stage application_stage_enum DEFAULT 'draft';
+ALTER TABLE loans ADD COLUMN completion_percentage integer DEFAULT 0;
+ALTER TABLE loans ADD COLUMN workflow_data jsonb DEFAULT '{}';
+
+-- Add partner-specific session tracking
+ALTER TABLE loans ADD COLUMN farmermac_application_id text;
+
+-- Add enhanced loan fields for FarmerMac
+ALTER TABLE loans ADD COLUMN downpayment_amount numeric(14,2);
+ALTER TABLE loans ADD COLUMN collateral_amount numeric(14,2);
+ALTER TABLE loans ADD COLUMN acres numeric(10,2);
+ALTER TABLE loans ADD COLUMN section text;
+ALTER TABLE loans ADD COLUMN township text;
+ALTER TABLE loans ADD COLUMN range text;
+ALTER TABLE loans ADD COLUMN payment_frequency payment_frequency_enum;
+ALTER TABLE loans ADD COLUMN is_combined_financials boolean;
+```
+
+## Validation Strategy
+
+### Application-Layer Validation
+
+Since database constraints are relaxed for progressive collection, validation occurs at the application layer:
+
+```typescript
+interface ValidationRule {
+  field: string;
+  required_for_stages: string[];
+  required_for_workflows: string[];
+  validation_type: 'required' | 'format' | 'range';
+  validation_params?: any;
+}
+
+const FIELD_VALIDATION_RULES: ValidationRule[] = [
+  {
+    field: 'borrower.first_name',
+    required_for_stages: ['borrower_info'],
+    required_for_workflows: ['compeer', 'farmermac'],
+    validation_type: 'required'
+  },
+  {
+    field: 'borrower.ssn',
+    required_for_stages: ['financial_info'],
+    required_for_workflows: ['compeer'],
+    validation_type: 'format',
+    validation_params: { pattern: /^\d{9}$/ }
+  },
+  {
+    field: 'borrower.date_of_birth',
+    required_for_stages: ['financial_info'],
+    required_for_workflows: ['farmermac'],
+    validation_type: 'required'
+  },
+  {
+    field: 'loan.loan_amount',
+    required_for_stages: ['review'],
+    required_for_workflows: ['compeer', 'farmermac'],
+    validation_type: 'range',
+    validation_params: { min: 1000, max: 10000000 }
+  }
+];
+```
+
+### Workflow-Specific Requirements
+
+```typescript
+class ValidationService {
+  validateForStage(
+    data: any, 
+    stage: string, 
+    workflowType?: string
+  ): ValidationResult {
+    const applicableRules = FIELD_VALIDATION_RULES.filter(rule => 
+      rule.required_for_stages.includes(stage) &&
+      (!workflowType || rule.required_for_workflows.includes(workflowType))
+    );
+    
+    return this.applyValidationRules(data, applicableRules);
+  }
+  
+  validateForSubmission(
+    data: any, 
+    workflowType: string
+  ): ValidationResult {
+    const applicableRules = FIELD_VALIDATION_RULES.filter(rule =>
+      rule.required_for_workflows.includes(workflowType)
+    );
+    
+    return this.applyValidationRules(data, applicableRules);
+  }
+}
+```
+
+## Multi-Applicant Support
+
+### Co-Applicant Relationship Modeling
+
+```sql
+CREATE TABLE co_applicants (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  loan_id uuid REFERENCES loans(id) ON DELETE CASCADE,
+  borrower_id uuid REFERENCES borrowers(id) ON DELETE CASCADE,
+  entity_id uuid REFERENCES entities(id) ON DELETE CASCADE,
+  relationship_to_primary relationship_enum,
+  is_primary boolean DEFAULT false,
+  borrower_type borrower_type_enum DEFAULT 'Comaker',
+  created_at timestamptz DEFAULT now(),
+  updated_at timestamptz DEFAULT now(),
+  
+  -- Ensure either borrower_id or entity_id is specified, not both
+  CONSTRAINT co_applicant_type_check CHECK (
+    (borrower_id IS NOT NULL AND entity_id IS NULL) OR
+    (borrower_id IS NULL AND entity_id IS NOT NULL)
+  ),
+  
+  -- Ensure only one primary applicant per loan
+  CONSTRAINT unique_primary_per_loan UNIQUE (loan_id, is_primary) 
+    WHERE is_primary = true
+);
+```
+
+### Business Entity Support
+
+```sql
+CREATE TABLE entities (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  entity_type entity_type_enum NOT NULL,
+  business_name text NOT NULL,
+  federal_tax_id text NOT NULL, -- Encrypted
+  business_phone text,
+  business_street text NOT NULL,
+  business_city text NOT NULL,
+  business_state text NOT NULL,
+  business_zip text NOT NULL,
+  business_county text,
+  at_current_address_since integer,
+  description_of_business text,
+  
+  -- Principal/Officer information
+  principal_name text NOT NULL,
+  principal_title text,
+  principal_date_of_birth date,
+  principal_ownership_percent numeric(5,2),
+  principal_home_address text,
+  principal_email text NOT NULL,
+  principal_phone text,
+  
+  -- Trust-specific fields
+  trustee_names text,
+  trust_state text,
+  trust_date date,
+  
+  -- Financial information
+  year_began_farming integer,
+  primary_industry industry_enum,
+  total_assets numeric(14,2),
+  total_liabilities numeric(14,2),
+  gross_farm_income numeric(14,2),
+  non_farm_income numeric(14,2),
+  
+  created_at timestamptz DEFAULT now(),
+  updated_at timestamptz DEFAULT now()
+);
+```
+
+## Performance Optimizations
+
+### Strategic Indexing
+
+```sql
+-- Core lookup indexes
+CREATE INDEX idx_loans_borrower_id ON loans(borrower_id);
+CREATE INDEX idx_loans_workflow_type ON loans(workflow_type);
+CREATE INDEX idx_loans_application_stage ON loans(application_stage);
+CREATE INDEX idx_loans_routing_decision ON loans(routing_decision_date);
+
+-- Progressive data collection indexes
+CREATE INDEX idx_application_progress_loan_id ON application_progress(loan_id);
+CREATE INDEX idx_application_progress_stage ON application_progress(stage_id);
+
+-- Multi-applicant indexes
+CREATE INDEX idx_co_applicants_loan_id ON co_applicants(loan_id);
+CREATE INDEX idx_co_applicants_borrower_id ON co_applicants(borrower_id);
+CREATE INDEX idx_co_applicants_entity_id ON co_applicants(entity_id);
+
+-- Identity verification indexes
+CREATE INDEX idx_identity_verifications_loan_id ON identity_verifications(loan_id);
+CREATE INDEX idx_identity_verifications_status ON identity_verifications(verification_status);
+
+-- Composite indexes for common queries
+CREATE INDEX idx_loans_workflow_stage ON loans(workflow_type, application_stage);
+CREATE INDEX idx_borrowers_stage_completion ON application_progress(loan_id, completed_at);
+```
+
+### Query Optimization
+
+```sql
+-- Materialized view for loan progress dashboard
+CREATE MATERIALIZED VIEW loan_progress_summary AS
+SELECT 
+  l.id as loan_id,
+  l.workflow_type,
+  l.application_stage,
+  l.completion_percentage,
+  l.routing_decision_date,
+  COUNT(ap.id) as completed_stages,
+  b.first_name || ' ' || b.last_name as borrower_name,
+  l.loan_amount,
+  l.created_at
+FROM loans l
+LEFT JOIN borrowers b ON l.borrower_id = b.id
+LEFT JOIN application_progress ap ON l.id = ap.loan_id AND ap.completed_at IS NOT NULL
+GROUP BY l.id, b.first_name, b.last_name;
+
+-- Refresh strategy
+CREATE INDEX idx_loan_progress_summary_workflow ON loan_progress_summary(workflow_type);
+CREATE INDEX idx_loan_progress_summary_stage ON loan_progress_summary(application_stage);
+```
+
+This enhanced data model provides the flexibility needed for progressive data collection while supporting both current and future workflow requirements.

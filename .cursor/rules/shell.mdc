@@ -1,0 +1,6 @@
+---
+description: 
+globs: 
+alwaysApply: true
+---
+Always use zsh shell, prefer bun, followed by pnpm, do not use yarn unless specifically requested. 

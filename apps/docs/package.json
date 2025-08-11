@@ -1,0 +1,38 @@
+{
+  "name": "@app/docs",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "pnpm exec next build",
+    "postbuild": "pnpm exec pagefind --site out --output-path out/_pagefind",
+    "start": "next start",
+    "dev": "pnpm exec next dev -p 4001",
+    "docs:generate-api": "typedoc",
+    "docs:generate-all": "typedoc --options typedoc-multi.json",
+    "lint": "pnpm exec biome check .",
+    "lint:fix": "pnpm exec biome check . --write",
+    "clean": "rimraf .turbo node_modules .next"
+  },
+  "dependencies": {
+    "@app/ui": "workspace:*",
+    "@app/utils": "workspace:*",
+    "next": "^15.3.2",
+    "nextra": "^4.2.17",
+    "nextra-theme-docs": "^4.2.17",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "1.9.4",
+    "@app/tsconfig": "workspace:*",
+    "@types/node": "20.19.0",
+    "@tailwindcss/postcss": "^4.0.0-beta.9",
+    "autoprefixer": "10.4.21",
+    "postcss": "8.5.4",
+    "tailwindcss": "^4.0.0-beta.9",
+    "typedoc": "^0.28.4",
+    "typedoc-plugin-markdown": "^4.6.3",
+    "typedoc-theme-hierarchy": "^6.0.0",
+    "typescript": "5.8.3"
+  }
+}

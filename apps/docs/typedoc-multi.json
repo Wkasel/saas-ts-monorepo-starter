@@ -1,0 +1,24 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "entryPoints": [
+    "../../packages/api-client",
+    "../../packages/api-client-react"
+  ],
+  "entryPointStrategy": "packages",
+  "out": "content/api-reference",
+  "plugin": ["typedoc-plugin-markdown"],
+  "readme": "none",
+  "name": "National Ag Finance API",
+  "includeVersion": true,
+  "excludeExternals": true,
+  "excludePrivate": true,
+  "excludeProtected": true,
+  "hideGenerator": true,
+  "publicPath": "/docs/api-reference/",
+  "skipErrorChecking": true,
+  "categorizeByGroup": true,
+  "navigation": {
+    "includeCategories": true,
+    "includeGroups": true
+  }
+}

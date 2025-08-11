@@ -1,0 +1,21 @@
+// tsup.config.ts
+import { defineConfig } from "tsup";
+var tsup_config_default = defineConfig({
+  entry: ["src/index.ts"],
+  // Assuming src/index.ts is the main entry
+  format: ["esm"],
+  // As per your build script
+  splitting: true,
+  // As per your build script (--splitting)
+  dts: false,
+  // Disable DTS for now due to complex setup issues
+  sourcemap: true,
+  // Generally good to have
+  clean: true,
+  external: ["@app/utils"]
+  // As per your build script
+});
+export {
+  tsup_config_default as default
+};
+//# sourceMappingURL=data:application/json;base64,ewogICJ2ZXJzaW9uIjogMywKICAic291cmNlcyI6IFsidHN1cC5jb25maWcudHMiXSwKICAic291cmNlc0NvbnRlbnQiOiBbImNvbnN0IF9faW5qZWN0ZWRfZmlsZW5hbWVfXyA9IFwiL1VzZXJzL3dpbGxpYW1rYXNlbC9EZXYvc3J2ZS9uYXRpb25hbC1hZy1jb3JlL3BhY2thZ2VzL2FwaS1jbGllbnQvdHN1cC5jb25maWcudHNcIjtjb25zdCBfX2luamVjdGVkX2Rpcm5hbWVfXyA9IFwiL1VzZXJzL3dpbGxpYW1rYXNlbC9EZXYvc3J2ZS9uYXRpb25hbC1hZy1jb3JlL3BhY2thZ2VzL2FwaS1jbGllbnRcIjtjb25zdCBfX2luamVjdGVkX2ltcG9ydF9tZXRhX3VybF9fID0gXCJmaWxlOi8vL1VzZXJzL3dpbGxpYW1rYXNlbC9EZXYvc3J2ZS9uYXRpb25hbC1hZy1jb3JlL3BhY2thZ2VzL2FwaS1jbGllbnQvdHN1cC5jb25maWcudHNcIjtpbXBvcnQgeyBkZWZpbmVDb25maWcgfSBmcm9tICd0c3VwJztcblxuZXhwb3J0IGRlZmF1bHQgZGVmaW5lQ29uZmlnKHtcbiAgZW50cnk6IFsnc3JjL2luZGV4LnRzJ10sIC8vIEFzc3VtaW5nIHNyYy9pbmRleC50cyBpcyB0aGUgbWFpbiBlbnRyeVxuICBmb3JtYXQ6IFsnZXNtJ10sIC8vIEFzIHBlciB5b3VyIGJ1aWxkIHNjcmlwdFxuICBzcGxpdHRpbmc6IHRydWUsIC8vIEFzIHBlciB5b3VyIGJ1aWxkIHNjcmlwdCAoLS1zcGxpdHRpbmcpXG4gIGR0czogZmFsc2UsIC8vIERpc2FibGUgRFRTIGZvciBub3cgZHVlIHRvIGNvbXBsZXggc2V0dXAgaXNzdWVzXG4gIHNvdXJjZW1hcDogdHJ1ZSwgLy8gR2VuZXJhbGx5IGdvb2QgdG8gaGF2ZVxuICBjbGVhbjogdHJ1ZSxcbiAgZXh0ZXJuYWw6IFsnQGFwcC91dGlscyddLCAvLyBBcyBwZXIgeW91ciBidWlsZCBzY3JpcHRcbn0pO1xuIl0sCiAgIm1hcHBpbmdzIjogIjtBQUFpVixTQUFTLG9CQUFvQjtBQUU5VyxJQUFPLHNCQUFRLGFBQWE7QUFBQSxFQUMxQixPQUFPLENBQUMsY0FBYztBQUFBO0FBQUEsRUFDdEIsUUFBUSxDQUFDLEtBQUs7QUFBQTtBQUFBLEVBQ2QsV0FBVztBQUFBO0FBQUEsRUFDWCxLQUFLO0FBQUE7QUFBQSxFQUNMLFdBQVc7QUFBQTtBQUFBLEVBQ1gsT0FBTztBQUFBLEVBQ1AsVUFBVSxDQUFDLFlBQVk7QUFBQTtBQUN6QixDQUFDOyIsCiAgIm5hbWVzIjogW10KfQo=

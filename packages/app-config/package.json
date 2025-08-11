@@ -1,0 +1,27 @@
+{
+  "name": "@app/app-config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js",
+    "./constants": "./dist/constants.js"
+  },
+  "scripts": {
+    "build:js": "pnpm exec tsup",
+    "build:types": "pnpm exec tsc --project tsconfig.json",
+    "build": "pnpm run clean && pnpm run build:js && pnpm run build:types",
+    "dev": "pnpm run build:js --watch",
+    "lint": "pnpm exec biome check .",
+    "lint:fix": "pnpm exec biome check . --write",
+    "clean": "rimraf .turbo node_modules dist tsconfig.tsbuildinfo"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "1.9.4",
+    "@app/tsconfig": "workspace:*",
+    "tsup": "^8.2.3",
+    "typescript": "^5.5.4"
+  }
+}

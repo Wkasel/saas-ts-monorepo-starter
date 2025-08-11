@@ -1,0 +1,143 @@
+# Platform Architecture Overview
+
+The National Ag Finance platform is designed as a **dual-workflow loan operating system** that intelligently routes loan applications to the appropriate financial partner based on loan characteristics and business rules.
+
+## Core Architecture Principles
+
+### 1. **Progressive Data Collection**
+- Applications can be started with minimal information
+- Data is collected through multi-step flows
+- Partial applications are saved and can be resumed
+- Routing decisions made when sufficient data is available
+
+### 2. **Workflow-Agnostic Design**
+- Core data model supports multiple financial partners
+- Shared components for common functionality
+- Workflow-specific handlers for partner integrations
+- Extensible for future financial partners
+
+### 3. **Intelligent Routing**
+- **Under $2.5M**: Routed to Compeer Financial (API-based workflow)
+- **Over $2.5M**: Routed to FarmerMac AG Express (form-based workflow)
+- Business rules engine for complex routing decisions
+- A/B testing capabilities for routing optimization
+
+## System Overview
+
+```mermaid
+graph TB
+    A[Loan Application Start] --> B[Progressive Data Collection]
+    B --> C{Sufficient Data for Routing?}
+    C -->|No| B
+    C -->|Yes| D[Routing Decision Engine]
+    D --> E{Loan Amount}
+    E -->|< $2.5M| F[Compeer Workflow]
+    E -->|>= $2.5M| G[FarmerMac Workflow]
+    F --> H[Compeer API Integration]
+    G --> I[AG Express Form System]
+    H --> J[Identity Verification via Compeer/Plaid]
+    I --> K[Manual Identity Verification]
+    J --> L[Loan Submission & Tracking]
+    K --> L
+    L --> M[Status Monitoring & Updates]
+```
+
+## Technology Stack
+
+### **Frontend Applications**
+- **Platform App**: Primary loan application interface
+- **Admin Dashboard**: Loan management and agent tools
+- **Marketing Site**: Public-facing website
+
+### **Backend Services**
+- **Supabase**: PostgreSQL database with Row Level Security
+- **API Client**: TypeScript data access layer
+- **Edge Functions**: Server-side logic and integrations
+
+### **External Integrations**
+- **Compeer Financial API**: Automated loan processing for smaller loans
+- **FarmerMac AG Express**: Manual processing for larger loans
+- **Identity Verification**: Compeer/Plaid for automated, manual for FarmerMac
+
+## Data Architecture
+
+### **Core Entities**
+- **Borrowers**: Individual and business applicants
+- **Loans**: Loan applications with routing and workflow tracking
+- **Agents**: Referral partners and loan officers
+- **Applications**: Multi-step application progress tracking
+
+### **Workflow Management**
+- **Application Stages**: Track completion through multi-step flows
+- **Routing Decisions**: Audit trail of routing logic
+- **Workflow Events**: Complete history of application lifecycle
+- **Partner Integrations**: Session and status tracking per workflow
+
+## Security & Compliance
+
+### **Data Protection**
+- **Encryption at Rest**: All PII encrypted in database
+- **Row Level Security**: User-based data access controls
+- **Audit Logging**: Complete trail of data access and changes
+- **Automated Deletion**: Configurable data retention policies
+
+### **Partner Integration Security**
+- **API Authentication**: OAuth 2.0 and API key management
+- **Secure Transmission**: TLS 1.3 for all external communications
+- **Credential Management**: Encrypted storage of partner credentials
+- **Error Handling**: Secure error messages without data exposure
+
+## Scalability & Performance
+
+### **Database Design**
+- **Indexed Queries**: Optimized for common lookup patterns
+- **Partitioned Tables**: Efficient handling of large datasets
+- **Connection Pooling**: Supabase managed database connections
+- **Caching Strategy**: Application-level caching for static data
+
+### **Application Architecture**
+- **Monorepo Structure**: Shared components and consistent builds
+- **Edge Computing**: Serverless functions for scalable processing
+- **CDN Distribution**: Global content delivery for static assets
+- **Progressive Enhancement**: Works without JavaScript for accessibility
+
+## Monitoring & Observability
+
+### **Application Monitoring**
+- **Error Tracking**: Real-time error detection and alerting
+- **Performance Metrics**: Application and database performance monitoring
+- **User Analytics**: Conversion funnel and user behavior tracking
+- **Workflow Metrics**: Success rates and processing times per workflow
+
+### **Business Intelligence**
+- **Loan Pipeline Tracking**: Real-time loan status and volume metrics
+- **Partner Performance**: Comparison of approval rates and processing times
+- **Agent Performance**: Referral tracking and commission calculations
+- **Compliance Reporting**: Automated regulatory reporting
+
+## Development Workflow
+
+### **Environment Strategy**
+- **Local Development**: Full-stack development with Supabase local
+- **Staging Environment**: Integration testing with partner sandboxes
+- **Production Environment**: Live system with full monitoring
+
+### **Deployment Pipeline**
+- **Continuous Integration**: Automated testing and code quality checks
+- **Blue-Green Deployment**: Zero-downtime deployments
+- **Feature Flags**: Gradual rollout of new features
+- **Database Migrations**: Versioned schema changes with rollback support
+
+## Future Architecture Considerations
+
+### **Planned Enhancements**
+- **Additional Financial Partners**: Extensible routing for new lenders
+- **Real-Time Updates**: WebSocket connections for live status updates
+- **Mobile Applications**: Native iOS/Android loan applications
+- **Advanced Analytics**: Machine learning for loan approval prediction
+
+### **Scalability Targets**
+- **10,000+ loans/month** processing capacity
+- **Sub-second** application response times
+- **99.9%** uptime SLA
+- **Multi-region** deployment for disaster recovery

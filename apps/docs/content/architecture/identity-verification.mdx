@@ -1,0 +1,526 @@
+# Identity Verification Strategy
+
+The platform supports **multiple identity verification approaches** depending on the workflow and partner requirements, with Compeer providing automated verification and FarmerMac requiring manual verification processes.
+
+## Verification Approach by Workflow
+
+### Compeer Workflow - Automated Verification
+- **Provider**: Compeer Financial via Plaid integration
+- **Method**: Real-time identity verification during application
+- **Requirements**: SSN and basic personal information
+- **Speed**: Instant verification results
+
+### FarmerMac Workflow - Manual Verification  
+- **Provider**: Manual review process or third-party service
+- **Method**: Document-based verification
+- **Requirements**: Government-issued ID, additional documentation
+- **Speed**: 1-3 business days processing time
+
+## Database Schema
+
+### Identity Verification Tracking
+
+```sql
+-- Identity verification records
+CREATE TABLE identity_verifications (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  loan_id uuid REFERENCES loans(id) ON DELETE CASCADE,
+  borrower_id uuid REFERENCES borrowers(id) ON DELETE CASCADE,
+  verification_type text NOT NULL CHECK (verification_type IN ('compeer_plaid', 'manual_review', 'third_party')),
+  verification_provider text NOT NULL,
+  verification_status text NOT NULL CHECK (verification_status IN ('pending', 'in_progress', 'verified', 'failed', 'expired')),
+  
+  -- Verification data (provider-specific)
+  verification_session_id text,
+  verification_response jsonb,
+  verification_metadata jsonb,
+  
+  -- Document references for manual verification
+  document_ids uuid[],
+  reviewer_id uuid,
+  reviewer_notes text,
+  
+  -- Timestamps
+  initiated_at timestamptz DEFAULT now(),
+  completed_at timestamptz,
+  expires_at timestamptz,
+  created_at timestamptz DEFAULT now(),
+  updated_at timestamptz DEFAULT now()
+);
+
+-- Verification documents for manual processes
+CREATE TABLE verification_documents (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  verification_id uuid REFERENCES identity_verifications(id) ON DELETE CASCADE,
+  document_type text NOT NULL CHECK (document_type IN ('drivers_license', 'passport', 'state_id', 'utility_bill', 'bank_statement')),
+  file_name text NOT NULL,
+  file_size integer,
+  mime_type text,
+  storage_path text NOT NULL,
+  upload_status text DEFAULT 'uploaded' CHECK (upload_status IN ('uploaded', 'processing', 'verified', 'rejected')),
+  rejection_reason text,
+  uploaded_by uuid NOT NULL,
+  uploaded_at timestamptz DEFAULT now(),
+  reviewed_at timestamptz,
+  reviewed_by uuid
+);
+
+-- Indexes for performance
+CREATE INDEX idx_identity_verifications_loan_id ON identity_verifications(loan_id);
+CREATE INDEX idx_identity_verifications_borrower_id ON identity_verifications(borrower_id);
+CREATE INDEX idx_identity_verifications_status ON identity_verifications(verification_status);
+CREATE INDEX idx_verification_documents_verification_id ON verification_documents(verification_id);
+```
+
+## Identity Verification Service
+
+### Abstract Verification Interface
+
+```typescript
+interface IdentityVerificationProvider {
+  initiate(borrower: Borrower, options?: any): Promise<VerificationSession>;
+  getStatus(sessionId: string): Promise<VerificationStatus>;
+  complete(sessionId: string): Promise<VerificationResult>;
+  cancel(sessionId: string): Promise<void>;
+}
+
+interface VerificationSession {
+  session_id: string;
+  provider: string;
+  status: 'initiated' | 'in_progress' | 'completed' | 'failed';
+  redirect_url?: string;
+  instructions?: string;
+  expires_at: string;
+}
+
+interface VerificationResult {
+  verified: boolean;
+  confidence_score?: number;
+  verification_data: any;
+  failure_reason?: string;
+  provider_response: any;
+}
+```
+
+### Compeer/Plaid Integration
+
+```typescript
+class CompeerIdentityProvider implements IdentityVerificationProvider {
+  constructor(
+    private compeerClient: CompeerApiClient,
+    private config: CompeerConfig
+  ) {}
+  
+  async initiate(borrower: Borrower, options?: any): Promise<VerificationSession> {
+    // Initialize identity verification through Compeer's Plaid integration
+    const response = await this.compeerClient.initiateIdentityVerification({
+      partner_id: this.config.partnerId,
+      ssn: borrower.ssn,
+      first_name: borrower.first_name,
+      last_name: borrower.last_name,
+      date_of_birth: borrower.date_of_birth,
+      address: {
+        street: borrower.current_street,
+        city: borrower.current_city,
+        state: borrower.current_state,
+        zip: borrower.current_zip
+      }
+    });
+    
+    return {
+      session_id: response.verification_session_id,
+      provider: 'compeer_plaid',
+      status: 'initiated',
+      redirect_url: response.plaid_link_url,
+      instructions: 'Complete identity verification through Plaid',
+      expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() // 24 hours
+    };
+  }
+  
+  async getStatus(sessionId: string): Promise<VerificationStatus> {
+    const response = await this.compeerClient.getIdentityVerificationStatus(sessionId);
+    
+    return {
+      status: response.status,
+      progress_percentage: response.progress || 0,
+      current_step: response.current_step,
+      estimated_completion: response.estimated_completion,
+      last_updated: response.last_updated
+    };
+  }
+  
+  async complete(sessionId: string): Promise<VerificationResult> {
+    const response = await this.compeerClient.completeIdentityVerification(sessionId);
+    
+    return {
+      verified: response.verification_successful,
+      confidence_score: response.confidence_score,
+      verification_data: {
+        identity_match: response.identity_match,
+        address_match: response.address_match,
+        phone_match: response.phone_match,
+        verification_methods: response.verification_methods
+      },
+      failure_reason: response.failure_reason,
+      provider_response: response
+    };
+  }
+}
+```
+
+### Manual Verification Provider
+
+```typescript
+class ManualIdentityProvider implements IdentityVerificationProvider {
+  constructor(
+    private client: SupabaseClient<Database>,
+    private documentStorage: DocumentStorageService
+  ) {}
+  
+  async initiate(borrower: Borrower, options?: any): Promise<VerificationSession> {
+    const sessionId = generateUniqueId();
+    
+    // Create verification record
+    await this.client.from('identity_verifications').insert({
+      verification_session_id: sessionId,
+      borrower_id: borrower.id,
+      loan_id: options?.loan_id,
+      verification_type: 'manual_review',
+      verification_provider: 'internal',
+      verification_status: 'pending',
+      expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() // 7 days
+    });
+    
+    return {
+      session_id: sessionId,
+      provider: 'manual_review',
+      status: 'initiated',
+      instructions: 'Please upload required identification documents',
+      expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+    };
+  }
+  
+  async uploadDocument(
+    sessionId: string,
+    documentType: string,
+    file: File
+  ): Promise<void> {
+    // Upload document to secure storage
+    const storagePath = await this.documentStorage.uploadDocument(file, {
+      verification_session: sessionId,
+      document_type: documentType,
+      encryption: true
+    });
+    
+    // Record document in database
+    await this.client.from('verification_documents').insert({
+      verification_id: await this.getVerificationId(sessionId),
+      document_type: documentType,
+      file_name: file.name,
+      file_size: file.size,
+      mime_type: file.type,
+      storage_path: storagePath,
+      uploaded_by: await this.getCurrentUserId()
+    });
+    
+    // Update verification status if all required documents uploaded
+    await this.checkCompletionStatus(sessionId);
+  }
+  
+  async getStatus(sessionId: string): Promise<VerificationStatus> {
+    const verification = await this.getVerificationRecord(sessionId);
+    const documents = await this.getUploadedDocuments(sessionId);
+    
+    const requiredDocs = ['drivers_license', 'utility_bill'];
+    const uploadedTypes = documents.map(d => d.document_type);
+    const hasAllRequired = requiredDocs.every(type => uploadedTypes.includes(type));
+    
+    return {
+      status: verification.verification_status,
+      progress_percentage: hasAllRequired ? 100 : (uploadedTypes.length / requiredDocs.length) * 100,
+      current_step: hasAllRequired ? 'under_review' : 'awaiting_documents',
+      uploaded_documents: documents.map(d => ({
+        type: d.document_type,
+        status: d.upload_status,
+        uploaded_at: d.uploaded_at
+      })),
+      required_documents: requiredDocs.filter(type => !uploadedTypes.includes(type))
+    };
+  }
+}
+```
+
+### Verification Orchestrator
+
+```typescript
+class IdentityVerificationService {
+  constructor(private client: SupabaseClient<Database>) {}
+  
+  async startVerification(
+    loanId: string,
+    workflowType: 'compeer' | 'farmermac'
+  ): Promise<VerificationSession> {
+    const loan = await getLoanById(this.client, loanId);
+    const borrower = await getBorrowerById(this.client, loan.borrower_id!);
+    
+    // Select verification provider based on workflow
+    const provider = this.getVerificationProvider(workflowType);
+    
+    // Initiate verification
+    const session = await provider.initiate(borrower, { loan_id: loanId });
+    
+    // Record verification initiation
+    await this.recordVerificationStart(loanId, borrower.id, session);
+    
+    return session;
+  }
+  
+  private getVerificationProvider(workflowType: string): IdentityVerificationProvider {
+    switch (workflowType) {
+      case 'compeer':
+        return new CompeerIdentityProvider(
+          new CompeerApiClient(),
+          this.getCompeerConfig()
+        );
+      case 'farmermac':
+        return new ManualIdentityProvider(
+          this.client,
+          new DocumentStorageService()
+        );
+      default:
+        throw new Error(`Unsupported workflow type: ${workflowType}`);
+    }
+  }
+  
+  async getVerificationStatus(loanId: string): Promise<VerificationStatus> {
+    const verification = await this.client
+      .from('identity_verifications')
+      .select('*')
+      .eq('loan_id', loanId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+    
+    if (!verification.data) {
+      throw new Error('No verification found for loan');
+    }
+    
+    const provider = this.getVerificationProvider(verification.data.verification_type);
+    return provider.getStatus(verification.data.verification_session_id!);
+  }
+  
+  async completeVerification(loanId: string): Promise<VerificationResult> {
+    const verification = await this.getLatestVerification(loanId);
+    const provider = this.getVerificationProvider(verification.verification_type);
+    
+    const result = await provider.complete(verification.verification_session_id!);
+    
+    // Update verification record with results
+    await this.client
+      .from('identity_verifications')
+      .update({
+        verification_status: result.verified ? 'verified' : 'failed',
+        verification_response: result,
+        completed_at: new Date().toISOString()
+      })
+      .eq('id', verification.id);
+    
+    // Update loan status if verification successful
+    if (result.verified) {
+      await this.markVerificationComplete(loanId);
+    }
+    
+    return result;
+  }
+}
+```
+
+## Verification UI Components
+
+### Compeer Verification Flow
+
+```typescript
+// React component for Compeer/Plaid verification
+interface CompeerVerificationProps {
+  loanId: string;
+  onComplete: (result: VerificationResult) => void;
+  onError: (error: Error) => void;
+}
+
+export function CompeerVerification({ loanId, onComplete, onError }: CompeerVerificationProps) {
+  const [session, setSession] = useState<VerificationSession | null>(null);
+  const [status, setStatus] = useState<VerificationStatus | null>(null);
+  
+  useEffect(() => {
+    startVerification();
+  }, [loanId]);
+  
+  const startVerification = async () => {
+    try {
+      const session = await identityVerificationService.startVerification(loanId, 'compeer');
+      setSession(session);
+      
+      // Redirect to Plaid Link
+      window.location.href = session.redirect_url!;
+    } catch (error) {
+      onError(error as Error);
+    }
+  };
+  
+  const checkStatus = async () => {
+    if (!session) return;
+    
+    try {
+      const status = await identityVerificationService.getVerificationStatus(loanId);
+      setStatus(status);
+      
+      if (status.status === 'completed') {
+        const result = await identityVerificationService.completeVerification(loanId);
+        onComplete(result);
+      }
+    } catch (error) {
+      onError(error as Error);
+    }
+  };
+  
+  return (
+    <div className="verification-container">
+      <h2>Identity Verification</h2>
+      {session && (
+        <div>
+          <p>Click the link below to complete identity verification through our secure partner:</p>
+          <a href={session.redirect_url} className="verification-link">
+            Complete Identity Verification
+          </a>
+          <button onClick={checkStatus}>Check Status</button>
+        </div>
+      )}
+      {status && (
+        <div className="status-display">
+          <p>Status: {status.status}</p>
+          <p>Progress: {status.progress_percentage}%</p>
+        </div>
+      )}
+    </div>
+  );
+}
+```
+
+### Manual Verification Flow
+
+```typescript
+// React component for manual document upload
+interface ManualVerificationProps {
+  loanId: string;
+  onComplete: (result: VerificationResult) => void;
+}
+
+export function ManualVerification({ loanId, onComplete }: ManualVerificationProps) {
+  const [uploadedDocs, setUploadedDocs] = useState<string[]>([]);
+  const [status, setStatus] = useState<VerificationStatus | null>(null);
+  
+  const requiredDocuments = [
+    { type: 'drivers_license', label: 'Driver\'s License or State ID' },
+    { type: 'utility_bill', label: 'Recent Utility Bill or Bank Statement' }
+  ];
+  
+  const handleFileUpload = async (documentType: string, file: File) => {
+    try {
+      await identityVerificationService.uploadDocument(loanId, documentType, file);
+      setUploadedDocs([...uploadedDocs, documentType]);
+      
+      // Check if verification is complete
+      const status = await identityVerificationService.getVerificationStatus(loanId);
+      setStatus(status);
+      
+      if (status.progress_percentage === 100) {
+        // Auto-submit for review
+        const result = await identityVerificationService.completeVerification(loanId);
+        onComplete(result);
+      }
+    } catch (error) {
+      console.error('Upload failed:', error);
+    }
+  };
+  
+  return (
+    <div className="manual-verification">
+      <h2>Document Upload</h2>
+      <p>Please upload the following documents to verify your identity:</p>
+      
+      {requiredDocuments.map(doc => (
+        <div key={doc.type} className="document-upload">
+          <label>{doc.label}</label>
+          <input
+            type="file"
+            accept="image/*,.pdf"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) handleFileUpload(doc.type, file);
+            }}
+            disabled={uploadedDocs.includes(doc.type)}
+          />
+          {uploadedDocs.includes(doc.type) && (
+            <span className="uploaded">✓ Uploaded</span>
+          )}
+        </div>
+      ))}
+      
+      {status && (
+        <div className="verification-status">
+          <p>Progress: {status.progress_percentage}%</p>
+          <p>Status: {status.current_step}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+```
+
+## Security Considerations
+
+### Data Protection
+
+```typescript
+class SecureVerificationService {
+  // Encrypt sensitive verification data
+  async encryptVerificationData(data: any): Promise<string> {
+    return encrypt(JSON.stringify(data), process.env.VERIFICATION_ENCRYPTION_KEY!);
+  }
+  
+  // Secure document storage with encryption
+  async storeVerificationDocument(file: File, metadata: any): Promise<string> {
+    const encryptedFile = await this.encryptFile(file);
+    const storagePath = await this.uploadToSecureStorage(encryptedFile, metadata);
+    
+    // Store only encrypted path reference
+    return storagePath;
+  }
+  
+  // Audit trail for verification events
+  async logVerificationEvent(
+    verificationId: string,
+    event: string,
+    details: any
+  ): Promise<void> {
+    await this.client.from('verification_audit_log').insert({
+      verification_id: verificationId,
+      event_type: event,
+      event_details: details,
+      user_id: await this.getCurrentUserId(),
+      ip_address: await this.getClientIpAddress(),
+      user_agent: await this.getUserAgent(),
+      timestamp: new Date().toISOString()
+    });
+  }
+}
+```
+
+### Compliance Requirements
+
+- **Document Retention**: Verification documents stored for required compliance periods
+- **Access Logging**: All access to verification data logged for audit
+- **Data Minimization**: Only collect verification data necessary for loan processing
+- **Right to Erasure**: Automated deletion of verification data per retention policies
+
+This identity verification strategy provides the flexibility needed for both automated and manual verification workflows while maintaining security and compliance requirements.

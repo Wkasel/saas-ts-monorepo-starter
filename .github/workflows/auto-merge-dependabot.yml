@@ -1,0 +1,33 @@
+name: Dependabot Auto-merge patch and minor updates
+on: pull_request_target
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+jobs:
+  dependabot:
+    runs-on: ubuntu-latest
+    if: ${{ github.actor == 'dependabot[bot]' }}
+    steps:
+      - name: Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: '${{ secrets.GITHUB_TOKEN }}'
+
+      - name: Enable auto-merge for Dependabot PRs
+        if: ${{ steps.metadata.outputs.update-type != 'version-update:semver-major' }}
+        run: |
+          echo "Enabling auto-merge for PR #${{ github.event.pull_request.number }}..."
+          echo "Update type: ${{ steps.metadata.outputs.update-type }}"
+          echo "Dependency: ${{ steps.metadata.outputs.dependency-names }}"
+          
+          # Enable auto-merge - it will merge once all required status checks pass
+          gh pr merge --auto --squash "${{ github.event.pull_request.number }}"
+          
+          echo "✅ Auto-merge enabled. PR will merge automatically once CI passes."
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

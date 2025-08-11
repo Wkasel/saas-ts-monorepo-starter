@@ -1,0 +1,22 @@
+{
+  "extends": "@app/tsconfig/react-library.json",
+  "compilerOptions": {
+    "composite": true,
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "verbatimModuleSyntax": true,
+    "types": ["vitest/globals"],
+    "emitDeclarationOnly": true,
+    "jsx": "react-jsx"
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "exclude": ["node_modules", "dist"],
+  "references": [
+    {
+      "path": "../utils"
+    },
+    {
+      "path": "../api-client"
+    }
+  ]
+}

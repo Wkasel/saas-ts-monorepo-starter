@@ -1,0 +1,545 @@
+# FarmerMac AG Express Integration
+
+The FarmerMac AG Express integration handles **loans over $2.5M** through a comprehensive form-based application process that requires extensive documentation and manual underwriting.
+
+## Overview
+
+### Key Differences from Compeer
+- **No API Integration**: Form-based submission process
+- **Higher Documentation Requirements**: 2+ years tax returns, business documents
+- **Manual Identity Verification**: Document upload and review process
+- **Extended Timeline**: 1-3 weeks processing vs. real-time
+- **Complex Financial Analysis**: Detailed business and personal financials
+
+### Loan Eligibility
+- **Minimum Amount**: $2.5M (our routing threshold)
+- **Maximum Amount**: $3M (FarmerMac limit)
+- **Property Types**: Agricultural land, permanent plantings, farm residences
+- **Maximum LTV**: 55% loan-to-value ratio
+
+## AG Express Application Requirements
+
+### Individual Applicant Information
+
+Based on the AG Express form analysis, the following fields are required:
+
+```typescript
+interface AGExpressIndividualApplicant {
+  // Basic Information
+  applicant_type: 'Borrower' | 'Co-Borrower' | 'Guarantor';
+  is_title_holder: boolean;
+  last_name: string;
+  first_name: string;
+  middle_name?: string;
+  street_address: string;
+  city: string;
+  state: string;
+  zip: string;
+  county: string;
+  email: string;
+  phone: string;
+  
+  // Personal Details
+  ssn: string; // Encrypted
+  date_of_birth: Date;
+  years_at_current_address: number;
+  marital_status: 'Married' | 'Single' | 'Separated' | 'Divorced' | 'Unmarried' | 'Widowed';
+  relationship_to_primary?: 'Spouse' | 'Sibling' | 'Parent' | 'Not Related' | 'Other';
+  relationship_explanation?: string;
+  us_citizen: boolean;
+  
+  // Legal History (Yes/No questions)
+  bankruptcy_discharged_48_months: boolean;
+  judgments_against: boolean;
+  party_to_lawsuits: boolean;
+  property_foreclosed_48_months: boolean;
+  zoning_violations: boolean;
+  assets_pledged_for_others: boolean;
+  contingent_liabilities: boolean;
+  endorsed_guaranteed_notes: boolean;
+  alimony_child_support: boolean;
+  
+  // Explanations for any "Yes" answers
+  legal_explanations?: string;
+}
+```
+
+### Business/Entity Applicant Information
+
+```typescript
+interface AGExpressBusinessApplicant {
+  // Entity Classification
+  applicant_type: 'Borrower' | 'Co-Borrower' | 'Guarantor';
+  is_title_holder: boolean;
+  organization_type: 'Corporation' | 'Limited Partnership' | 'Limited Liability Corporation' | 'General Partnership' | 'Estate' | 'Trust';
+  business_name: string;
+  federal_tax_id: string; // Encrypted
+  
+  // Business Address
+  business_street_address: string;
+  city: string;
+  state: string;
+  zip: string;
+  county: string;
+  description_of_business: string;
+  
+  // Principal/Officer Information
+  principal_name: string;
+  principal_title: string;
+  principal_date_of_birth: Date;
+  principal_ownership_percent: number;
+  principal_home_address: string;
+  principal_city: string;
+  principal_state: string;
+  principal_zip: string;
+  principal_county: string;
+  principal_email: string;
+  principal_phone: string;
+  
+  // Trust-Specific Fields (if applicable)
+  trustee_beneficiary_names?: string;
+  trust_state?: string;
+  trust_date?: Date;
+  
+  // Same legal history questions as individuals
+  bankruptcy_discharged_48_months: boolean;
+  judgments_against: boolean;
+  party_to_lawsuits: boolean;
+  property_foreclosed_48_months: boolean;
+  zoning_violations: boolean;
+  assets_pledged_for_others: boolean;
+  contingent_liabilities: boolean;
+  endorsed_guaranteed_notes: boolean;
+  alimony_child_support: boolean;
+  legal_explanations?: string;
+}
+```
+
+### Loan Information
+
+```typescript
+interface AGExpressLoanInfo {
+  // Basic Loan Details
+  requested_loan_amount: number; // Max $3M
+  desired_product: 'Fixed' | 'Variable';
+  loan_term_years: number;
+  amortization_years: number;
+  payment_frequency: 'Monthly' | 'Quarterly' | 'Semi-annual';
+  
+  // Loan Purpose Breakdown
+  loan_purposes: Array<{
+    description: string;
+    amount: number;
+  }>;
+  total_loan_purpose_amount: number; // Must equal requested_loan_amount
+  
+  // Purchase Information (if applicable)
+  is_purchase: boolean;
+  purchase_price?: number;
+  is_arms_length_transaction?: boolean;
+  purchase_sources?: Array<{
+    description: string;
+    amount: number;
+  }>;
+  total_purchase_sources?: number; // Must equal purchase_price
+}
+```
+
+### Property/Collateral Information
+
+```typescript
+interface AGExpressPropertyInfo {
+  // Property Location
+  property_street_address: string;
+  city: string;
+  state: string;
+  zip: string;
+  county: string;
+  
+  // Agricultural Information
+  commodities_grown: Array<'Corn' | 'Soybeans' | 'Alfalfa' | 'Almonds' | 'Dairy Cattle & Calves' | 'Feedlot Cattle and Calves' | 'Grapes' | 'Hay' | 'Horses' | 'Ranch Cattle & Calves' | 'Timber' | 'Wheat' | 'Other'>;
+  other_commodities?: string;
+  
+  // Land Breakdown
+  land_breakdown: Array<{
+    description: 'Bare Land' | 'Permanent Plantings';
+    acres: number;
+    value_per_acre: number;
+    total_value: number;
+  }>;
+  
+  // Property Values
+  dwellings_residences_value: number; // Max $750,000 contributory value
+  structural_improvements_value: number; // Max 25% of total collateral value
+  total_acres: number;
+  total_property_value: number;
+  
+  // Property Features
+  is_irrigated: boolean;
+  has_improvements: boolean;
+  improvements_description?: string;
+  has_permanent_plantings: boolean;
+  permanent_plantings_description?: string;
+  recent_work_6_months: boolean;
+  recent_work_description?: string;
+  has_residence: boolean;
+  is_primary_residence?: boolean;
+  has_lease_agreements: boolean;
+  lease_agreements_3_years?: boolean;
+  has_easements: boolean;
+  has_solar_panels: boolean;
+}
+```
+
+### Financial Information
+
+```typescript
+interface AGExpressFinancialInfo {
+  // Consolidated Balance Sheet (as of date within 90 days)
+  financial_statement_date: Date;
+  
+  // Assets
+  cash_savings_securities: number;
+  accounts_receivable: number;
+  crop_inventory: number;
+  market_livestock_inventory: number;
+  breeding_livestock_inventory: number;
+  machinery: number;
+  real_estate_market_value: number;
+  other_assets: number;
+  total_assets: number;
+  
+  // Liabilities
+  operating_debt: number;
+  credit_card_debt: number;
+  accounts_payable_trade_debt: number;
+  equipment_debt_vehicle_debt: number;
+  long_term_debt: number;
+  other_liabilities: number;
+  other_liabilities_description?: string;
+  total_liabilities: number;
+  
+  // Calculated Equity
+  total_equity: number; // total_assets - total_liabilities
+  
+  // Income Statement
+  gross_farm_income: number;
+  net_farm_income: number; // Plus interest and depreciation
+  net_non_farm_income: number;
+  total_net_income: number; // net_farm_income + net_non_farm_income
+  
+  // Operating Loan Information
+  has_current_operating_loan: boolean;
+  current_operating_lender?: string;
+  years_with_lender?: number;
+  committed_operating_loan_amount?: number;
+  
+  // Tax Return Requirements (for loans > $1.5M)
+  tax_returns_provided: boolean;
+  tax_return_years?: number[]; // [2023, 2022] etc.
+  most_recent_income_statement_year?: number;
+}
+```
+
+## Integration Architecture
+
+### FarmerMac Application Service
+
+```typescript
+class FarmerMacApplicationService {
+  constructor(
+    private client: SupabaseClient<Database>,
+    private documentService: DocumentStorageService,
+    private pdfGenerator: PDFGeneratorService
+  ) {}
+  
+  async initializeApplication(loanId: string): Promise<string> {
+    const applicationId = generateUniqueId('FMAC');
+    
+    // Update loan with FarmerMac application ID
+    await updateLoan(this.client, loanId, {
+      farmermac_application_id: applicationId,
+      workflow_data: {
+        application_id: applicationId,
+        status: 'initialized',
+        initialized_at: new Date().toISOString()
+      }
+    });
+    
+    return applicationId;
+  }
+  
+  async compileApplicationPDF(loanId: string): Promise<Blob> {
+    // Gather all application data
+    const applicationData = await this.gatherApplicationData(loanId);
+    
+    // Validate completeness
+    const validation = await this.validateApplicationCompleteness(applicationData);
+    if (!validation.isComplete) {
+      throw new ValidationError('Application incomplete', validation.missingFields);
+    }
+    
+    // Generate AG Express PDF
+    const pdfBlob = await this.pdfGenerator.generateAGExpressPDF(applicationData);
+    
+    // Store PDF for download
+    const documentPath = await this.documentService.storePDF(
+      pdfBlob, 
+      `farmermac-application-${loanId}.pdf`
+    );
+    
+    // Update workflow data
+    await this.updateWorkflowData(loanId, {
+      pdf_generated: true,
+      pdf_path: documentPath,
+      generated_at: new Date().toISOString()
+    });
+    
+    return pdfBlob;
+  }
+  
+  private async gatherApplicationData(loanId: string): Promise<AGExpressApplicationData> {
+    const loan = await getLoanById(this.client, loanId);
+    const borrower = await getBorrowerById(this.client, loan.borrower_id!);
+    
+    // Get co-applicants
+    const coApplicants = await this.getCoApplicants(loanId);
+    
+    // Get business entities
+    const entities = await this.getBusinessEntities(loanId);
+    
+    return {
+      loan_information: this.mapLoanToAGExpress(loan),
+      individual_applicants: [
+        this.mapBorrowerToAGExpress(borrower, 'Borrower'),
+        ...coApplicants.map(ca => this.mapBorrowerToAGExpress(ca, 'Co-Borrower'))
+      ],
+      business_applicants: entities.map(e => this.mapEntityToAGExpress(e)),
+      property_information: this.mapPropertyToAGExpress(loan),
+      financial_information: this.mapFinancialToAGExpress(borrower),
+      required_documents: this.getRequiredDocumentsList(loan)
+    };
+  }
+  
+  private mapLoanToAGExpress(loan: Loan): AGExpressLoanInfo {
+    return {
+      requested_loan_amount: loan.loan_amount!,
+      desired_product: 'Fixed', // Default, can be enhanced
+      loan_term_years: 15, // Default, can be enhanced
+      amortization_years: 25, // Default, can be enhanced
+      payment_frequency: 'Monthly', // Default
+      loan_purposes: [
+        {
+          description: 'Land Purchase',
+          amount: loan.purchase_price || loan.loan_amount!
+        }
+      ],
+      total_loan_purpose_amount: loan.loan_amount!,
+      is_purchase: !!loan.purchase_price,
+      purchase_price: loan.purchase_price,
+      is_arms_length_transaction: true // Default, needs UI input
+    };
+  }
+}
+```
+
+### Document Requirements
+
+```typescript
+interface AGExpressDocumentRequirements {
+  // Always Required
+  always_required: string[];
+  
+  // Conditionally Required
+  conditionally_required: Array<{
+    condition: string;
+    documents: string[];
+  }>;
+}
+
+const AG_EXPRESS_DOCUMENT_REQUIREMENTS: AGExpressDocumentRequirements = {
+  always_required: [
+    'Completed AG Express Application Form',
+    'Government-issued Photo ID for all applicants',
+    'Financial Statements (within 90 days)',
+    'Property Appraisal'
+  ],
+  
+  conditionally_required: [
+    {
+      condition: 'loan_amount > 1500000',
+      documents: [
+        'Tax Returns (2 years) for all individuals',
+        'Tax Returns (2 years) for all business entities',
+        'Consolidated Income Statement'
+      ]
+    },
+    {
+      condition: 'property_irrigated = true',
+      documents: ['Agricultural Water Supply Questionnaire (Form 1020)']
+    },
+    {
+      condition: 'applicant_type = business',
+      documents: [
+        'Articles of Incorporation/Organization',
+        'Operating Agreement',
+        'Business License'
+      ]
+    },
+    {
+      condition: 'has_permanent_plantings = true',
+      documents: ['Permanent Plantings Valuation']
+    },
+    {
+      condition: 'has_improvements = true',
+      documents: ['Property Improvement Documentation']
+    }
+  ]
+};
+```
+
+### PDF Generation Service
+
+```typescript
+class AGExpressPDFGenerator {
+  async generateAGExpressPDF(data: AGExpressApplicationData): Promise<Blob> {
+    // Use PDF generation library (e.g., jsPDF, Puppeteer)
+    const pdf = new PDFDocument();
+    
+    // Page 1: Individual Applicant Information
+    this.addIndividualApplicantSection(pdf, data.individual_applicants);
+    
+    // Page 2: Business Applicant Information (if applicable)
+    if (data.business_applicants.length > 0) {
+      pdf.addPage();
+      this.addBusinessApplicantSection(pdf, data.business_applicants);
+    }
+    
+    // Page 3: Loan Information
+    pdf.addPage();
+    this.addLoanInformationSection(pdf, data.loan_information);
+    
+    // Page 4: Property Information
+    pdf.addPage();
+    this.addPropertyInformationSection(pdf, data.property_information);
+    
+    // Page 5: Financial Information
+    pdf.addPage();
+    this.addFinancialInformationSection(pdf, data.financial_information);
+    
+    // Page 6: Signatures and Consents
+    pdf.addPage();
+    this.addSignatureSection(pdf, data);
+    
+    return pdf.output('blob');
+  }
+  
+  private addIndividualApplicantSection(
+    pdf: PDFDocument, 
+    applicants: AGExpressIndividualApplicant[]
+  ): void {
+    // Implement form field population
+    // Match exact layout of AG Express form
+  }
+}
+```
+
+## Workflow Integration
+
+### Stage Progression for FarmerMac
+
+```typescript
+const FARMERMAC_APPLICATION_STAGES = {
+  basic_info: {
+    name: 'Basic Information',
+    required_fields: ['loan_amount', 'purchase_price'],
+    completion_weight: 10
+  },
+  
+  applicant_info: {
+    name: 'Applicant Information',
+    required_fields: [
+      'borrower.first_name',
+      'borrower.last_name',
+      'borrower.date_of_birth',
+      'borrower.ssn',
+      'borrower.address'
+    ],
+    completion_weight: 20
+  },
+  
+  business_info: {
+    name: 'Business Information',
+    required_fields: [], // Conditional based on applicant type
+    completion_weight: 15
+  },
+  
+  financial_details: {
+    name: 'Financial Information',
+    required_fields: [
+      'financial.total_assets',
+      'financial.total_liabilities',
+      'financial.gross_farm_income',
+      'financial.net_farm_income'
+    ],
+    completion_weight: 25
+  },
+  
+  property_details: {
+    name: 'Property Information',
+    required_fields: [
+      'property.address',
+      'property.acres',
+      'property.commodities',
+      'property.total_value'
+    ],
+    completion_weight: 20
+  },
+  
+  document_upload: {
+    name: 'Document Upload',
+    required_fields: [], // Documents instead of form fields
+    completion_weight: 10
+  }
+};
+```
+
+### Status Tracking
+
+```typescript
+interface FarmerMacStatus {
+  application_id: string;
+  status: 'draft' | 'in_progress' | 'submitted' | 'under_review' | 'approved' | 'declined';
+  substatus?: string;
+  progress_percentage: number;
+  missing_documents: string[];
+  missing_information: string[];
+  estimated_completion_date?: Date;
+  last_updated: Date;
+}
+
+class FarmerMacStatusService {
+  async getApplicationStatus(loanId: string): Promise<FarmerMacStatus> {
+    const loan = await getLoanById(this.client, loanId);
+    
+    if (!loan.farmermac_application_id) {
+      throw new Error('No FarmerMac application found for loan');
+    }
+    
+    // Since FarmerMac doesn't have real-time API, 
+    // status is managed internally
+    const workflowData = loan.workflow_data as any;
+    
+    return {
+      application_id: loan.farmermac_application_id,
+      status: workflowData.status || 'draft',
+      progress_percentage: loan.completion_percentage || 0,
+      missing_documents: await this.getMissingDocuments(loanId),
+      missing_information: await this.getMissingInformation(loanId),
+      last_updated: new Date(loan.updated_at)
+    };
+  }
+}
+```
+
+This FarmerMac integration provides a comprehensive form-based application system that handles the complex requirements for loans over $2.5M while maintaining consistency with the platform's progressive data collection approach.

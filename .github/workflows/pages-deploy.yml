@@ -1,0 +1,214 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Only allow one deployment at a time
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.2
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Create deployment staging directory
+        run: mkdir -p gh-pages-dist/storybook gh-pages-dist/docs
+
+      # Build and validate Storybook
+      - name: Build Storybook
+        run: |
+          echo "🎨 Building Storybook..."
+          pnpm run build --filter=@app/storybook
+          
+          # Validate build
+          if [ ! -f "apps/storybook/storybook-static/index.html" ]; then
+            echo "❌ Storybook build failed - missing index.html"
+            exit 1
+          fi
+          
+          echo "✅ Storybook built successfully"
+
+      - name: Move Storybook to staging
+        run: |
+          mv apps/storybook/storybook-static/* gh-pages-dist/storybook/
+          echo "📁 Storybook moved to staging"
+
+      # Generate API Documentation and Build Docs
+      - name: Generate and Build Docs
+        run: |
+          echo "📚 Generating API Documentation..."
+          pnpm run docs:generate-api
+          
+          echo "📚 Building Documentation..."
+          pnpm run build --filter=@app/docs
+          
+          # Validate build
+          if [ ! -f "apps/docs/out/index.html" ]; then
+            echo "❌ Docs build failed - missing index.html"
+            exit 1
+          fi
+          
+          if [ ! -d "apps/docs/out/_next" ]; then
+            echo "❌ Docs build failed - missing Next.js assets"
+            exit 1
+          fi
+          
+          # Check for search index
+          if [ ! -d "apps/docs/out/_pagefind" ]; then
+            echo "⚠️  Warning: Search index not found"
+          else
+            echo "🔍 Search index generated"
+          fi
+          
+          echo "✅ Documentation built successfully"
+
+      - name: Move Docs to staging
+        run: |
+          mv apps/docs/out/* gh-pages-dist/docs/
+          echo "📁 Documentation moved to staging"
+
+      # Create landing page
+      - name: Create GitHub Pages landing page
+        run: |
+          cat > gh-pages-dist/index.html << 'EOF'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <title>SaaS Boilerplate - Developer Resources</title>
+              <style>
+                  body { 
+                      font-family: system-ui, -apple-system, sans-serif; 
+                      max-width: 800px; 
+                      margin: 0 auto; 
+                      padding: 40px 20px; 
+                      line-height: 1.6;
+                      color: #333;
+                  }
+                  .header { text-align: center; margin-bottom: 60px; }
+                  .logo { font-size: 2.5em; margin-bottom: 10px; }
+                  .subtitle { color: #666; font-size: 1.2em; }
+                  .card { 
+                      border: 1px solid #e1e5e9; 
+                      border-radius: 12px; 
+                      padding: 30px; 
+                      margin: 30px 0; 
+                      background: #fafbfc;
+                      transition: transform 0.2s, box-shadow 0.2s;
+                  }
+                  .card:hover {
+                      transform: translateY(-2px);
+                      box-shadow: 0 8px 25px rgba(0,0,0,0.1);
+                  }
+                  .card h2 { margin-top: 0; color: #0969da; }
+                  .card-link { 
+                      display: inline-block;
+                      background: #0969da; 
+                      color: white; 
+                      padding: 12px 24px; 
+                      text-decoration: none; 
+                      border-radius: 6px;
+                      font-weight: 500;
+                      margin-top: 15px;
+                  }
+                  .card-link:hover { background: #0860ca; }
+                  .footer { text-align: center; margin-top: 60px; color: #656d76; }
+              </style>
+          </head>
+          <body>
+              <div class="header">
+                  <div class="logo">🚀 SaaS Boilerplate</div>
+                  <div class="subtitle">Developer Resources & Documentation</div>
+              </div>
+              
+              <div class="card">
+                  <h2>📚 Developer Documentation</h2>
+                  <p>Comprehensive guides covering architecture, API integration, authentication, and development workflows for the SaaS platform.</p>
+                  <a href="./docs/" class="card-link">View Documentation →</a>
+              </div>
+              
+              <div class="card">
+                  <h2>🎨 Component Library</h2>
+                  <p>Interactive Storybook showcasing our design system, UI components, and implementation examples.</p>
+                  <a href="./storybook/" class="card-link">View Storybook →</a>
+              </div>
+              
+              <div class="footer">
+                  <p>Built and deployed automatically from the main branch</p>
+                  <p><small>© 2025 Your Company. All rights reserved.</small></p>
+              </div>
+          </body>
+          </html>
+          EOF
+          echo "🏠 Landing page created"
+
+      # Validate final structure
+      - name: Validate deployment structure
+        run: |
+          echo "🔍 Validating deployment structure..."
+          
+          # Check required files exist
+          required_files=(
+            "gh-pages-dist/index.html"
+            "gh-pages-dist/docs/index.html"
+            "gh-pages-dist/storybook/index.html"
+          )
+          
+          for file in "${required_files[@]}"; do
+            if [ ! -f "$file" ]; then
+              echo "❌ Missing required file: $file"
+              exit 1
+            fi
+          done
+          
+          echo "✅ All required files present"
+          echo "📊 Deployment structure:"
+          du -sh gh-pages-dist/*
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "gh-pages-dist"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      # Report deployment success
+      - name: Report deployment
+        run: |
+          echo "🚀 Deployment completed successfully!"
+          echo "📍 Documentation: ${{ steps.deployment.outputs.page_url }}docs/"
+          echo "📍 Storybook: ${{ steps.deployment.outputs.page_url }}storybook/"

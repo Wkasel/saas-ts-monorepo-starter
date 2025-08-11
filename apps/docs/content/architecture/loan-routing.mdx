@@ -1,0 +1,354 @@
+# Loan Routing System
+
+The loan routing system intelligently directs loan applications to the appropriate financial partner based on loan characteristics, borrower profile, and business rules.
+
+## Routing Decision Matrix
+
+### Primary Routing Criteria
+
+| Loan Amount | Partner | Workflow Type | Processing Method |
+|-------------|---------|---------------|-------------------|
+| < $2.5M | Compeer Financial | API-Based | Automated |
+| ≥ $2.5M | FarmerMac | AG Express Form | Manual |
+
+### Secondary Routing Factors
+
+While loan amount is the primary factor, the system evaluates additional criteria:
+
+- **Geographic Location**: Partner coverage areas
+- **Property Type**: Agricultural land, residential, commercial
+- **Borrower Type**: Individual vs. business entity
+- **Loan Purpose**: Purchase, refinance, construction
+- **Collateral Type**: Land, equipment, livestock
+
+## Routing Architecture
+
+### Database Schema
+
+```sql
+-- Enhanced loans table with routing support
+ALTER TABLE loans ADD COLUMN workflow_type text CHECK (workflow_type IN ('compeer', 'farmermac'));
+ALTER TABLE loans ADD COLUMN routing_decision_date timestamptz;
+ALTER TABLE loans ADD COLUMN routing_criteria jsonb;
+ALTER TABLE loans ADD COLUMN application_stage text DEFAULT 'draft';
+ALTER TABLE loans ADD COLUMN completion_percentage integer DEFAULT 0;
+ALTER TABLE loans ADD COLUMN workflow_data jsonb;
+
+-- Application progress tracking
+CREATE TABLE application_progress (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  loan_id uuid REFERENCES loans(id) ON DELETE CASCADE,
+  stage_name text NOT NULL,
+  fields_completed text[],
+  fields_required text[],
+  validation_errors jsonb,
+  completed_at timestamptz,
+  created_at timestamptz DEFAULT now(),
+  updated_at timestamptz DEFAULT now()
+);
+
+-- Routing decisions audit trail
+CREATE TABLE routing_decisions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  loan_id uuid REFERENCES loans(id) ON DELETE CASCADE,
+  decision_factors jsonb NOT NULL,
+  selected_workflow text NOT NULL,
+  alternative_workflows text[],
+  decision_confidence numeric(3,2),
+  decided_at timestamptz DEFAULT now(),
+  decided_by text -- 'system' or user_id
+);
+```
+
+### Routing Service Implementation
+
+```typescript
+interface RoutingCriteria {
+  loan_amount: number;
+  purchase_price?: number;
+  property_type?: string;
+  borrower_type: 'individual' | 'business';
+  geographic_location?: string;
+  loan_purpose?: string;
+}
+
+interface RoutingDecision {
+  workflow_type: 'compeer' | 'farmermac';
+  confidence: number;
+  decision_factors: Record<string, any>;
+  alternative_options: string[];
+  required_fields: string[];
+}
+
+class LoanRoutingService {
+  private readonly FARMERMAC_THRESHOLD = 2_500_000;
+  
+  async evaluateRouting(criteria: RoutingCriteria): Promise<RoutingDecision> {
+    const factors = {
+      loan_amount: criteria.loan_amount,
+      threshold_exceeded: criteria.loan_amount >= this.FARMERMAC_THRESHOLD,
+      borrower_type: criteria.borrower_type,
+      geographic_eligible: this.isGeographicallyEligible(criteria),
+      timestamp: new Date().toISOString()
+    };
+    
+    // Primary routing decision
+    const workflow_type = criteria.loan_amount >= this.FARMERMAC_THRESHOLD 
+      ? 'farmermac' 
+      : 'compeer';
+    
+    // Calculate confidence based on clear criteria
+    const confidence = this.calculateConfidence(criteria, factors);
+    
+    return {
+      workflow_type,
+      confidence,
+      decision_factors: factors,
+      alternative_options: this.getAlternativeOptions(workflow_type),
+      required_fields: this.getRequiredFieldsForWorkflow(workflow_type)
+    };
+  }
+  
+  async routeLoan(loanId: string): Promise<RoutingDecision> {
+    const loan = await getLoanById(this.client, loanId);
+    const borrower = await getBorrowerById(this.client, loan.borrower_id!);
+    
+    const criteria: RoutingCriteria = {
+      loan_amount: loan.loan_amount!,
+      purchase_price: loan.purchase_price || undefined,
+      borrower_type: 'individual', // Enhanced with entity support
+      geographic_location: loan.property_county_state || borrower.current_state
+    };
+    
+    const decision = await this.evaluateRouting(criteria);
+    
+    // Save routing decision
+    await this.saveRoutingDecision(loanId, decision);
+    
+    // Update loan with workflow assignment
+    await updateLoan(this.client, loanId, {
+      workflow_type: decision.workflow_type,
+      routing_decision_date: new Date().toISOString(),
+      routing_criteria: decision.decision_factors
+    });
+    
+    return decision;
+  }
+  
+  private calculateConfidence(
+    criteria: RoutingCriteria, 
+    factors: Record<string, any>
+  ): number {
+    // High confidence for clear amount-based decisions
+    if (criteria.loan_amount >= this.FARMERMAC_THRESHOLD * 1.1) return 0.95;
+    if (criteria.loan_amount <= this.FARMERMAC_THRESHOLD * 0.9) return 0.95;
+    
+    // Medium confidence near threshold
+    return 0.75;
+  }
+  
+  private getRequiredFieldsForWorkflow(workflow: string): string[] {
+    if (workflow === 'farmermac') {
+      return [
+        'borrower.tax_returns_2_years',
+        'borrower.financial_statements',
+        'property.appraisal',
+        'property.agricultural_water_survey'
+      ];
+    }
+    
+    return [
+      'borrower.identity_verification',
+      'borrower.basic_financial_info'
+    ];
+  }
+}
+```
+
+## Routing Timing Strategy
+
+### Progressive Routing Decision
+
+The system uses a **delayed routing approach** to ensure sufficient data for accurate decisions:
+
+```typescript
+class ProgressiveRoutingService {
+  async checkRoutingReadiness(loanId: string): Promise<{
+    ready: boolean;
+    missing_data: string[];
+    suggested_workflow?: string;
+  }> {
+    const loan = await getLoanById(this.client, loanId);
+    
+    // Minimum required data for routing
+    const requiredForRouting = [
+      'loan_amount',
+      'borrower_basic_info'
+    ];
+    
+    const missingData = this.findMissingData(loan, requiredForRouting);
+    
+    if (missingData.length > 0) {
+      return {
+        ready: false,
+        missing_data: missingData
+      };
+    }
+    
+    // Ready to route - suggest workflow
+    const suggestedWorkflow = loan.loan_amount! >= 2_500_000 
+      ? 'farmermac' 
+      : 'compeer';
+    
+    return {
+      ready: true,
+      missing_data: [],
+      suggested_workflow: suggestedWorkflow
+    };
+  }
+}
+```
+
+### Routing Triggers
+
+1. **Automatic Trigger**: When loan amount is entered
+2. **Manual Trigger**: Admin/agent can force routing decision
+3. **Threshold Trigger**: When application reaches "review" stage
+4. **Update Trigger**: When loan amount changes significantly
+
+## Workflow-Specific Requirements
+
+### Compeer Workflow Requirements
+
+**Minimum Data Needed:**
+- Borrower: Name, SSN, address, phone, email
+- Loan: Amount, purchase price, property location
+- Financial: Basic income and asset information
+
+**Process Flow:**
+1. Identity verification via Compeer/Plaid
+2. API-based loan submission
+3. Real-time status tracking
+4. Automated decision updates
+
+### FarmerMac Workflow Requirements
+
+**Comprehensive Data Needed:**
+- Borrower: Complete personal and business information
+- Financial: 2+ years tax returns, detailed statements
+- Property: Appraisal, agricultural survey, legal description
+- Business: Entity documentation, operating agreements
+
+**Process Flow:**
+1. Manual identity verification
+2. Form-based application compilation
+3. Document collection and review
+4. Manual underwriting process
+
+## Error Handling & Fallbacks
+
+### Routing Failure Scenarios
+
+```typescript
+class RoutingErrorHandler {
+  async handleRoutingFailure(
+    loanId: string, 
+    error: RoutingError
+  ): Promise<void> {
+    switch (error.type) {
+      case 'insufficient_data':
+        await this.requestAdditionalData(loanId, error.missing_fields);
+        break;
+        
+      case 'threshold_ambiguity':
+        await this.requestManualReview(loanId);
+        break;
+        
+      case 'partner_unavailable':
+        await this.routeToFallbackPartner(loanId);
+        break;
+        
+      default:
+        await this.escalateToAdmin(loanId, error);
+    }
+  }
+}
+```
+
+### Manual Override Capabilities
+
+Admins can override routing decisions with audit trail:
+
+```typescript
+async overrideRouting(
+  loanId: string, 
+  newWorkflow: string, 
+  reason: string,
+  adminUserId: string
+): Promise<void> {
+  await this.logRoutingOverride(loanId, {
+    original_workflow: loan.workflow_type,
+    new_workflow: newWorkflow,
+    override_reason: reason,
+    admin_user_id: adminUserId,
+    override_timestamp: new Date().toISOString()
+  });
+  
+  await updateLoan(this.client, loanId, {
+    workflow_type: newWorkflow,
+    routing_decision_date: new Date().toISOString()
+  });
+}
+```
+
+## Performance & Monitoring
+
+### Routing Metrics
+
+- **Decision Time**: Time from data availability to routing decision
+- **Accuracy Rate**: Percentage of loans successfully processed in assigned workflow
+- **Override Rate**: Frequency of manual routing overrides
+- **Conversion Rate**: Success rate by workflow type
+
+### Monitoring Dashboards
+
+```typescript
+interface RoutingMetrics {
+  daily_routing_decisions: number;
+  compeer_percentage: number;
+  farmermac_percentage: number;
+  average_decision_time_ms: number;
+  override_rate: number;
+  error_rate: number;
+  threshold_analysis: {
+    near_threshold_count: number;
+    threshold_changes: number;
+  };
+}
+```
+
+## Future Enhancements
+
+### Advanced Routing Features
+
+1. **Machine Learning**: Predictive routing based on approval likelihood
+2. **A/B Testing**: Test different threshold values and routing criteria
+3. **Partner Load Balancing**: Distribute loans based on partner capacity
+4. **Real-time Adjustments**: Dynamic threshold adjustments based on market conditions
+
+### Additional Partners
+
+The routing system is designed to easily accommodate additional financial partners:
+
+```typescript
+// Extensible workflow types
+type WorkflowType = 'compeer' | 'farmermac' | 'future_partner_1' | 'future_partner_2';
+
+// Partner-specific routing rules
+interface PartnerRoutingRules {
+  partner_id: string;
+  criteria: RoutingCriteria[];
+  priority: number;
+  fallback_partner?: string;
+}
+```

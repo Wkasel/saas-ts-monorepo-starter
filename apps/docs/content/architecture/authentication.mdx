@@ -1,0 +1,266 @@
+# Authentication & Session Management
+
+_Last updated: 2025-01-18_
+
+This document details the authentication strategy for the National Ag Finance platform, including session management, role-based access control, and cross-application authentication flow.
+
+## 1. Authentication Library
+
+The platform uses **Supabase Auth** with the modern `@supabase/ssr` package for session management. This replaces the deprecated `@supabase/auth-helpers-nextjs` library.
+
+### Dependencies
+```bash
+pnpm add @supabase/ssr @supabase/supabase-js
+```
+
+## 2. Client Configuration
+
+### 2.1 Browser Client Factory
+
+```typescript
+// packages/utils/src/supabase-client.ts
+import { createBrowserClient } from '@supabase/ssr';
+
+export const createClientBrowser = () =>
+  createBrowserClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        domain: process.env.VERCEL_ENV === 'production' 
+          ? '.nationalagfinance.com' 
+          : undefined,
+      },
+    },
+  );
+```
+
+### 2.2 Server Client Factory
+
+```typescript
+import { createServerClient } from '@supabase/ssr';
+import { cookies } from 'next/headers';
+
+export const createClientServer = (cookieStore: ReturnType<typeof cookies>) =>
+  createServerClient(
+    process.env.SUPABASE_URL!,
+    process.env.SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        cookies: cookieStore,
+        domain: process.env.VERCEL_ENV === 'production' 
+          ? '.nationalagfinance.com' 
+          : undefined,
+      },
+    },
+  );
+```
+
+### 2.3 Consistent Implementation
+
+All applications (`platform`, `admin`, `marketing-site`) import these client factories to ensure consistent cookie behavior and session management across the entire platform.
+
+## 3. Session Management
+
+### 3.1 Cookie Configuration
+
+The platform uses secure HTTP-only cookies for session management:
+
+| Cookie | Purpose | Attributes |
+| --- | --- | --- |
+| `sb-access-token` | JWT access token | HttpOnly, Secure, SameSite=Lax |
+| `sb-refresh-token` | Token refresh capability | HttpOnly, Secure, SameSite=Lax |
+
+### 3.2 Domain Strategy
+
+- **Production**: Cookies set for `.nationalagfinance.com` domain to enable cross-subdomain authentication
+- **Development/Preview**: Host-only cookies to prevent cross-origin security issues
+- **Security**: All cookies marked as secure and HTTP-only to prevent XSS attacks
+
+### 3.3 Session Sharing Architecture
+
+```mermaid
+graph LR
+    subgraph "nationalagfinance.com Domain"
+        A[app.nationalagfinance.com<br/>Platform]
+        B[admin.nationalagfinance.com<br/>Admin Panel]
+        C[www.nationalagfinance.com<br/>Marketing]
+    end
+    
+    subgraph "Shared Session"
+        Cookie[.nationalagfinance.com<br/>HttpOnly Cookies]
+    end
+    
+    A -.-> Cookie
+    B -.-> Cookie
+    C -.-> Cookie
+    
+    A -->|Single Sign-On| B
+    B -->|Shared Session| A
+```
+
+## 4. Role-Based Access Control (RBAC)
+
+### 4.1 Role Definitions
+
+User roles are stored in Supabase `app_metadata.role` and control access across applications:
+
+| Role | Applications | Permissions |
+| --- | --- | --- |
+| `borrower` | Platform App | CRUD own borrower/loan records via RLS |
+| `agent` | Platform App | Read own referrals, access dashboard |
+| `admin` | Admin App | Full platform access via service role |
+
+### 4.2 Permission Matrix
+
+```typescript
+// Role-based access control matrix
+const permissions = {
+  borrower: {
+    loans: ['read_own', 'create', 'update_own'],
+    profile: ['read_own', 'update_own'],
+    referrals: ['read_own'],
+    consents: ['read_own', 'update_own']
+  },
+  agent: {
+    referrals: ['read_own', 'create'],
+    dashboard: ['read'],
+    profile: ['read_own', 'update_own']
+  },
+  admin: {
+    '*': ['create', 'read', 'update', 'delete'] // Full access
+  }
+};
+```
+
+### 4.3 Row Level Security (RLS) Policies
+
+Database access is controlled through PostgreSQL RLS policies that reference user roles:
+
+```sql
+-- Example: Borrowers can only access their own loan records
+CREATE POLICY "borrower_loans_policy" ON loans
+  FOR ALL TO authenticated
+  USING (
+    auth.jwt() ->> 'role' = 'borrower' 
+    AND borrower_id = auth.uid()
+  );
+
+-- Example: Agents can access their referrals
+CREATE POLICY "agent_referrals_policy" ON referrals
+  FOR ALL TO authenticated
+  USING (
+    auth.jwt() ->> 'role' = 'agent' 
+    AND agent_id = auth.uid()
+  );
+```
+
+## 5. Authentication Flow
+
+### 5.1 Login Process
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant P as Platform App
+    participant S as Supabase Auth
+    participant DB as Database
+    
+    U->>P: Submit login credentials
+    P->>S: signInWithPassword()
+    S->>DB: Validate credentials
+    DB-->>S: User data + app_metadata
+    S-->>P: JWT tokens + session
+    P->>P: Set domain cookies
+    P-->>U: Redirect to dashboard
+```
+
+### 5.2 Cross-Application Access
+
+Once authenticated, users can seamlessly access different applications:
+
+1. **Initial Login**: User logs in through any application
+2. **Cookie Setting**: Session cookies set for apex domain
+3. **Cross-App Navigation**: Other applications detect existing session
+4. **Automatic Authentication**: No re-authentication required
+
+### 5.3 Logout Process
+
+A single logout action clears session across all applications:
+
+```typescript
+// Single sign-out across all apps
+await supabase.auth.signOut();
+// Automatically clears apex domain cookies
+```
+
+## 6. Security Considerations
+
+### 6.1 Token Management
+- **Access Tokens**: Short-lived JWT tokens (default 1 hour)
+- **Refresh Tokens**: Longer-lived tokens for session renewal
+- **Automatic Refresh**: Handled transparently by Supabase client
+- **Secure Storage**: All tokens stored in HTTP-only cookies
+
+### 6.2 Session Security
+- **HTTPS Only**: All authentication endpoints require HTTPS
+- **CSRF Protection**: SameSite=Lax prevents cross-site request forgery
+- **XSS Prevention**: HTTP-only cookies prevent JavaScript access
+- **Session Timeout**: Configurable session expiration policies
+
+### 6.3 Edge Function Authentication
+
+Server-side functions use elevated permissions when necessary:
+
+```typescript
+// Edge function with service role access
+const supabase = createClient(
+  process.env.SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_KEY!, // Service role key
+  { auth: { persistSession: false } }
+);
+```
+
+## 7. Development & Testing
+
+### 7.1 Local Development
+- **Mock Users**: Test accounts for each role type
+- **Environment Variables**: Separate Supabase project for development
+- **Cookie Domain**: Host-only cookies in development mode
+
+### 7.2 Testing Strategy
+- **Unit Tests**: Authentication utility functions
+- **Integration Tests**: Cross-application session sharing
+- **E2E Tests**: Complete authentication workflows
+- **Security Tests**: Session security and token handling
+
+## 8. Migration & Maintenance
+
+### 8.1 Library Updates
+- **Supabase Client**: Regular updates following semantic versioning
+- **Security Patches**: Immediate application of security updates
+- **Breaking Changes**: Careful evaluation and testing of major version updates
+
+### 8.2 Session Monitoring
+- **Failed Logins**: Monitoring and alerting for authentication failures
+- **Token Refresh**: Tracking token refresh rates and failures
+- **Cross-App Usage**: Analytics on multi-application session usage
+
+## 9. Future Enhancements
+
+### 9.1 Planned Features
+- **Multi-Factor Authentication**: TOTP and SMS-based 2FA
+- **Social Login**: OAuth integration with Google, Microsoft
+- **Session Management**: Admin panel for session monitoring and revocation
+- **Advanced RBAC**: Fine-grained permissions and policy management
+
+### 9.2 Security Roadmap
+- **Zero-Trust Architecture**: Enhanced verification for sensitive operations
+- **Session Recording**: Audit trail for authentication events
+- **Threat Detection**: Automated detection of suspicious login patterns
+
+---
+
+**Authentication Owner**: Engineering Team  
+**Security Review**: Quarterly security assessment  
+**Updates**: Authentication changes require security team approval

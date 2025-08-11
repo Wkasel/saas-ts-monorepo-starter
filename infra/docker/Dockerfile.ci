@@ -1,0 +1,54 @@
+# Use an official Node.js LTS image as a parent image
+FROM node:20-slim
+
+LABEL maintainer="Your Name/Email <you@example.com>"
+LABEL description="CI simulation environment for National Ag Core monorepo."
+
+# Set the working directory in the container
+WORKDIR /app
+
+# Install pnpm and necessary build tools (git for any deps that might need it)
+RUN apt-get update && apt-get install -y curl unzip git openssh-client && \
+    npm install -g pnpm@9.15.2 && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Copy essential configuration and lockfiles first for Docker layer caching
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY turbo.json lefthook.yml ./
+COPY biome.json .npmrc tsconfig.json ./
+COPY vitest.config.ts vitest.workspace.ts ./
+
+# Install project dependencies using pnpm with a frozen lockfile
+# This ensures we use the exact dependency versions as defined in pnpm-lock.yaml
+RUN echo "----> Installing dependencies..." && \
+    pnpm install --frozen-lockfile
+
+# Copy the entire monorepo source code into the image
+# This step should come after dependency installation to leverage caching
+COPY . .
+
+# Verify pnpm, node, npm versions (optional, but good for CI logs)
+RUN echo "----> pnpm version:" && pnpm --version
+RUN echo "----> Node version:" && node --version
+RUN echo "----> NPM version:" && npm --version
+
+# --- CI Steps --- #
+# These should mirror the commands your actual CI pipeline runs.
+
+# 1. Build the project
+RUN echo "----> Building project..." && \
+    pnpm run build
+
+# 2. Lint the project
+RUN echo "----> Linting project..." && \
+    pnpm run lint
+
+# 3. Run tests
+# Add --coverage if your CI also expects coverage reports
+RUN echo "----> Running tests..." && \
+    pnpm run test
+
+# The CMD is not strictly necessary if all checks are done via RUN steps.
+# If the Docker container is run, it will simply exit after the RUN steps complete.
+# If you wanted to run something interactively after, you could change this.
+CMD ["echo", "CI simulation steps completed successfully."] 

@@ -1,0 +1,223 @@
+# Technical Specifications
+
+_Last updated: 2025-01-18_
+
+This document provides detailed technical specifications for the National Ag Finance platform, including system architecture, technology stack, configuration, and development workflows.
+
+## 1. Monorepo Structure
+
+```
+national-ag-core (Turborepo)
+├── apps/
+│   ├── platform        # Borrower + Agent dashboards (Next.js 15 / React 19)
+│   ├── admin           # Internal admin panel (Next.js 15 / React 19)
+│   ├── marketing-site  # Public marketing site (Next.js 15)
+│   ├── docs            # Developer documentation (Nextra)
+│   └── storybook       # Component development playground
+├── packages/
+│   ├── api-client      # Type-safe SDK for Supabase & Compeer API
+│   ├── ui              # Reusable shadcn/ui component library
+│   ├── utils           # Shared utilities and helpers
+│   └── tsconfig        # Shared TypeScript configurations
+└── scripts/
+    └── docker          # Development and CI Docker configurations
+```
+
+Applications run independently on Vercel but share Git history and CI pipeline with Turborepo remote caching for optimal build performance.
+
+## 2. Technology Stack
+
+| Layer | Technology | Implementation Details |
+| --- | --- | --- |
+| **Frontend Framework** | Next.js 15 (React 19) | App Router, Server Components, Turbo Pack |
+| **Styling** | Tailwind CSS v4 | Custom design system with shadcn/ui base |
+| **State Management** | React Server/Client State | Minimal global state, TanStack Query planned |
+| **Backend Service** | Supabase | PostgreSQL 15 + Edge Functions + Real-time |
+| **External APIs** | Compeer ART API | REST API with OAuth 2.0 machine client flow |
+| **Authentication** | Supabase Auth | JWT tokens with `@supabase/ssr` cookie management |
+| **Build System** | pnpm + Turborepo | Workspace protocol, remote caching, parallel builds |
+| **Code Quality** | Biome | Unified linting and formatting (replaces ESLint/Prettier) |
+| **Testing** | Vitest + Playwright | Unit tests with React Testing Library, E2E automation |
+| **Hosting** | Vercel | Edge + Node.js runtimes, multiple project deployment |
+| **Monitoring** | Vercel Analytics | Built-in performance metrics, Supabase logging |
+
+## 3. Environment Configuration
+
+All secrets are managed through Vercel project settings and local `.env.local` files for development.
+
+| Environment Variable | Scope | Description | Required For |
+| --- | --- | --- | --- |
+| `SUPABASE_URL` | All apps | Supabase project URL | Database connection |
+| `SUPABASE_ANON_KEY` | Public (client) | Browser-safe public key | Client-side auth |
+| `SUPABASE_SERVICE_KEY` | Server only | Administrative access key | Server functions |
+| `COMPEER_CLIENT_ID` | Server only | OAuth 2.0 client identifier | Compeer API integration |
+| `COMPEER_SECRET` | Server only | OAuth 2.0 client secret | Compeer API authentication |
+| `PLAID_ENV` | App specific | Plaid environment (sandbox/production) | Identity verification |
+| `PLAID_CLIENT_ID` | App specific | Plaid client identifier | Identity verification |
+| `PLAID_SECRET` | Server only | Plaid API secret | Identity verification |
+
+## 4. Application Architecture
+
+```mermaid
+flowchart TD
+    subgraph "Frontend Applications"
+        P[Platform App<br/>Borrower/Agent Dashboard]
+        A[Admin App<br/>Internal CRM]
+        M[Marketing Site<br/>Public Content]
+        D[Docs<br/>Developer Documentation]
+    end
+    
+    subgraph "Backend Services"
+        SB[(Supabase<br/>PostgreSQL + Auth)]
+        CF[Compeer ART API<br/>Loan Processing]
+        Plaid[Plaid<br/>Identity Verification]
+    end
+    
+    subgraph "Shared Packages"
+        UI[UI Components<br/>Design System]
+        API[API Client<br/>Type-safe SDK]
+        Utils[Utilities<br/>Shared Helpers]
+    end
+    
+    P --> UI
+    P --> API
+    A --> UI
+    A --> API
+    
+    API --> SB
+    API --> CF
+    P --> Plaid
+    
+    SB -.->|Webhooks| P
+```
+
+### 4.1 Data Flow - Loan Submission Process
+
+1. **Form Submission**: Borrower completes loan application form in platform app
+2. **Validation**: Server-side validation using Zod schemas in `POST /api/loan` endpoint
+3. **Database Insert**: Draft loan record created with `status = 'Pending'`
+4. **Compeer Session**: Server calls Compeer `/sessions` endpoint, receives `sessionId`
+5. **Identity Verification**: Browser launches Plaid module for document upload
+6. **Webhook Processing**: Plaid webhook confirms verification completion
+7. **Validation Call**: Server calls Compeer `/identityverification/validate`
+8. **Loan Submission**: Server executes `POST /submit` to Compeer, updates `status = 'Submitted'`
+9. **Async Processing**: Compeer processes loan and sends status updates via webhook
+10. **Real-time Updates**: Supabase real-time channels notify UI of status changes
+
+### 4.2 Consent Management & Data Retention
+
+- **Consent Tracking**: User consent preferences stored in `consents` table with type and status
+- **Automated Cleanup**: Nightly cron job processes consent revocations and data retention policies
+- **Compliance**: 90-day inactivity triggers PII deletion with audit trail maintenance
+- **Soft Deletion**: Default behavior preserves referential integrity while removing sensitive data
+
+### 4.3 Role-Based Access Control (RBAC)
+
+- **Role Definition**: Supabase `app_metadata.role` contains: `borrower`, `agent`, `admin`
+- **Row Level Security**: PostgreSQL RLS policies enforce role-based data access
+- **Service Role Bypass**: Admin app uses service role key for administrative operations
+- **JWT Validation**: Edge Functions verify JWT claims before privileged operations
+
+## 5. Security Implementation
+
+### 5.1 Data Protection
+- **Encryption at Rest**: PostgreSQL `pgcrypto` extension encrypts sensitive fields (`ssn`, `dob`)
+- **Transport Security**: HSTS enabled, TLS 1.2+ required for all communications
+- **Cookie Security**: All cookies marked `Secure; HttpOnly; SameSite=Lax`
+- **PII Logging**: Sensitive data masked in application logs and Supabase log scrubbing
+
+### 5.2 Access Control
+- **Row Level Security**: Separate policies for borrowers (own data) vs admins (full access)
+- **API Authentication**: Compeer integration uses OAuth 2.0 machine-to-machine flow
+- **Session Management**: Apex domain cookie sharing between platform and admin apps
+- **Environment Isolation**: Separate Supabase instances per deployment environment
+
+### 5.3 Compliance Features
+- **Data Deletion**: CFPB §1033 45-day deletion SLA automated via cron jobs
+- **Audit Trail**: All data modifications logged with 365-day retention
+- **Consent Management**: Granular consent tracking with automated enforcement
+- **SOC 2 Preparation**: Infrastructure designed for future SOC 2 Type II certification
+
+## 6. Build Pipeline & CI/CD
+
+### 6.1 Development Workflow
+
+| Stage | Tool | Command | Purpose |
+| --- | --- | --- | --- |
+| **Linting** | Biome | `pnpm lint` | Code style and quality checks |
+| **Type Checking** | TypeScript | `pnpm type-check` | Static type validation |
+| **Unit Testing** | Vitest | `pnpm test` | Component and function testing |
+| **E2E Testing** | Playwright | `pnpm test:e2e` | User workflow validation |
+| **Building** | Next.js/Turbo | `pnpm build` | Production bundle creation |
+
+### 6.2 Continuous Integration
+
+**GitHub Actions Workflow:**
+1. **Parallel Execution**: Matrix strategy runs jobs for each app and package
+2. **Dependency Caching**: pnpm and Turborepo cache optimization
+3. **Quality Gates**: All stages must pass before deployment
+4. **Security Scanning**: Dependency vulnerability checks
+5. **Deployment Trigger**: Successful CI triggers Vercel deployment
+
+### 6.3 Deployment Strategy
+
+**Environment Progression:**
+- **Development**: Local development with hot reload
+- **Preview**: Vercel preview deployments for pull requests
+- **Staging**: Integration testing environment with staging database
+- **Production**: Live environment with production database
+
+## 7. Testing Strategy
+
+### 7.1 Unit Testing
+- **Framework**: Vitest with React Testing Library
+- **Coverage**: API client functions with mocked Supabase responses
+- **Scope**: Component logic, utility functions, API integrations
+- **Standards**: Minimum 80% code coverage maintained
+
+### 7.2 Integration Testing
+- **Database**: Supabase test schema with isolated data
+- **APIs**: Local Edge Functions for integration validation
+- **Authentication**: Test user accounts with limited permissions
+- **Real-time**: Supabase real-time channel functionality
+
+### 7.3 End-to-End Testing
+- **Framework**: Playwright with multiple browser support
+- **Workflows**: Complete user journeys from registration to loan submission
+- **Admin Testing**: Internal CRM functionality validation
+- **Cross-browser**: Chrome, Firefox, Safari compatibility
+- **Accessibility**: axe-core integration for WCAG compliance
+
+## 8. Performance & Monitoring
+
+### 8.1 Current Implementation
+- **Vercel Analytics**: Request metrics, Core Web Vitals, performance budgets
+- **Supabase Monitoring**: Query performance, function execution logs
+- **Build Performance**: Turborepo cache hit rates and build times
+- **Real-time Metrics**: Database connection pooling and real-time channel usage
+
+### 8.2 Planned Enhancements (Phase 2)
+- **Error Tracking**: Sentry integration for frontend and API error monitoring
+- **Business Metrics**: Loan conversion rates, user engagement analytics
+- **Performance Budgets**: Automated performance regression detection
+- **Log Aggregation**: Centralized logging with structured query capabilities
+
+## 9. Future Technical Roadmap
+
+### 9.1 Immediate Enhancements
+- **Feature Flags**: LaunchDarkly integration for gradual feature rollouts
+- **API Documentation**: OpenAPI/Swagger documentation generation
+- **Database Migrations**: Formal migration system with rollback capabilities
+- **Load Testing**: Performance testing under realistic user loads
+
+### 9.2 Long-term Architecture Goals
+- **Microservices**: Service decomposition for scaling specific business functions
+- **Event-Driven Architecture**: Message queues for asynchronous processing
+- **Multi-tenancy**: White-label platform capabilities
+- **Global Distribution**: CDN optimization and edge computing expansion
+
+---
+
+**Technical Lead**: Engineering Team  
+**Review Schedule**: Monthly architecture reviews  
+**Contribution**: Submit technical proposals via GitHub issues with `architecture` label

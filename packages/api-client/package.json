@@ -1,0 +1,54 @@
+{
+  "name": "@app/api-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    },
+    "./types/supabase": {
+      "types": "./dist/types/supabase.d.ts",
+      "default": "./dist/types/supabase.js"
+    },
+    "./data-access": {
+      "types": "./dist/data-access/index.d.ts",
+      "default": "./dist/data-access/index.js"
+    },
+    "./errors": {
+      "types": "./dist/errors/index.d.ts",
+      "default": "./dist/errors/index.js"
+    }
+  },
+  "scripts": {
+    "build:js": "pnpm exec tsup",
+    "build:types": "pnpm exec tsc --project tsconfig.json",
+    "build": "pnpm run clean && pnpm run build:js && pnpm run build:types",
+    "build:full": "pnpm run clean && pnpm run build:js && pnpm run build:types",
+    "dev": "pnpm run build:js --watch",
+    "lint": "pnpm exec biome check .",
+    "lint:fix": "pnpm exec biome check . --write",
+    "clean": "rimraf .turbo node_modules dist tsconfig.tsbuildinfo",
+    "test": "vitest run",
+    "gen:types": "npx supabase gen types typescript --project-id utsoteytsrdhudngllwa --schema public > src/types/supabase.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "1.9.4",
+    "@app/tsconfig": "workspace:*",
+    "tsup": "^8.1.0",
+    "typescript": "^5.5.4",
+    "vitest": "^3.2.3"
+  },
+  "dependencies": {
+    "@app/utils": "workspace:*",
+    "@supabase/supabase-js": "^2.49.4",
+    "zod": "^3.22.4"
+  }
+}
