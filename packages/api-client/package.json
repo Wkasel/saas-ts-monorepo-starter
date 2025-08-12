@@ -49,6 +49,6 @@
   "dependencies": {
     "@app/utils": "workspace:*",
     "@supabase/supabase-js": "^2.49.4",
-    "zod": "^3.22.4"
+    "zod": "^3.25.76"
   }
 }
