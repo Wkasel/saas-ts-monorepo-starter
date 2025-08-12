@@ -44,7 +44,7 @@
     "@app/tsconfig": "workspace:*",
     "tsup": "^8.1.0",
     "typescript": "^5.5.4",
-    "vitest": "^3.2.3"
+    "vitest": "^3.2.4"
   },
   "dependencies": {
     "@app/utils": "workspace:*",
