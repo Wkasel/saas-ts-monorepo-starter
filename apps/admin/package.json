@@ -18,7 +18,7 @@
   "dependencies": {
     "@app/api-client": "workspace:*",
     "@app/ui": "workspace:*",
-    "@t3-oss/env-nextjs": "0.10.1",
+    "@t3-oss/env-nextjs": "0.13.8",
     "next": "^15.3.2",
     "next-app-theme": "0.1.11",
     "react": "^19.1.0",
