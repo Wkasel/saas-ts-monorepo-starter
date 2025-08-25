@@ -20,7 +20,7 @@
     "@app/ui": "workspace:*",
     "@app/utils": "workspace:*",
     "@supabase/supabase-js": "^2.49.4",
-    "@t3-oss/env-nextjs": "0.10.1",
+    "@t3-oss/env-nextjs": "0.13.8",
     "lucide-react": "0.522.0",
     "next": "^15.3.2",
     "next-app-theme": "0.1.11",
