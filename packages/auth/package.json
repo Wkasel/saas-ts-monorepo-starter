@@ -8,7 +8,7 @@
   "devDependencies": {
     "@biomejs/biome": "1.9.4",
     "@app/tsconfig": "workspace:*",
-    "@types/node": "20.19.0",
+    "@types/node": "20.19.19",
     "tsup": "^8.1.0",
     "typescript": "^5.5.4"
   },
