@@ -115,7 +115,7 @@ jobs:
       # Archive build artifacts for PRs (docs + storybook)
       - name: Archive docs build
         if: matrix.task == 'build' && github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: docs-build-${{ github.event.number }}
           path: apps/docs/out/
@@ -123,7 +123,7 @@ jobs:
 
       - name: Archive storybook build  
         if: matrix.task == 'build' && github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: storybook-build-${{ github.event.number }}
           path: apps/storybook/storybook-static/
@@ -260,7 +260,7 @@ jobs:
 
       # Upload test results on failure
       - name: Upload E2E test results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         if: failure()
         with:
           name: e2e-test-results-${{ github.sha }}
